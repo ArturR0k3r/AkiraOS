@@ -22,6 +22,7 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `feat(display)`: Rect presents (`akira_display_flush_rect`, `screen_invalidate_rect`): a small animated region is sent as its own SPI window instead of the full ~120 ms ST7789V frame.
 
 ### Fixed
+- `fix(app_manager)`: `mesh app` can send an XIP app: `app_manager_read_binary()` reads it from its region of the `xip_apps` partition (`akira_runtime_xip_read()`), where it used to look only in LittleFS and returned -ENOENT.
 - `fix(west)`: XIP apps no longer crash with an illegal instruction on first start or after stop. `hal_espressif` is pinned to the PenEngineering fork: while an XIP app is mapped (`esp_flash_xip_active()`), flash erase/write and MMU map/unmap stall the other CPU, which otherwise fetched code from flash mid-erase (reads 0xFF) or through the suspended cache. The Zephyr fork also locks `shared_multi_heap` alloc/free, which both CPUs (WiFi, BT, WAMR, AkiraOS) use.
 - `fix(prod)`: AkiraMesh over BLE no longer fails to send ("BLE ext adv create failed: -5", HCI 0x2036 status 0x07): the mesh beacon ext-adv set needs a fourth controller activity next to the connectable advert, so `CONFIG_ESP32_BT_CTLR_LE_MAX_ACT=4`.
 - `fix(api)`: App console output (`printf_native`, the app log natives) reaches the serial log again on builds with Akira modules at WRN (Prod): it is logged at INFO and was compiled out. The app-output module keeps INFO; the per-app output budget still bounds it.

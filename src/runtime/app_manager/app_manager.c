@@ -2276,6 +2276,13 @@ int app_manager_read_binary(const char *name, void *buf, size_t buf_size)
     if (!app) {
         return -ENOENT;
     }
+    if (app->xip_slot) {
+        /* Its own region of the xip_apps partition, not in LittleFS. */
+        size_t want = MIN((size_t)app->size, buf_size);
+        int ret = akira_runtime_xip_read((app->xip_slot - 1) * XIP_BLOCK, buf, want);
+
+        return ret ? ret : (int)want;
+    }
 
     /* Path convention differs by source (see app_manager_start): SD apps are
      * read straight off the card by bare name, flash apps are id-prefixed

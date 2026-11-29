@@ -774,6 +774,34 @@ int akira_runtime_xip_write(uint32_t off, const uint8_t *bin, size_t size)
     return err;
 }
 
+int akira_runtime_xip_read(uint32_t off, uint8_t *buf, size_t size)
+{
+    if (off + size > FIXED_PARTITION_SIZE(xip_apps_partition))
+    {
+        return -EFBIG;
+    }
+
+    const struct flash_area *fa;
+
+    if (flash_area_open(FIXED_PARTITION_ID(xip_apps_partition), &fa) != 0)
+    {
+        return -ENODEV;
+    }
+    /* Read through internal RAM: `buf` may be in PSRAM, as in xip_write. */
+    uint8_t chunk[256];
+    int err = 0;
+
+    for (size_t i = 0; !err && i < size; i += sizeof(chunk))
+    {
+        size_t n = MIN(sizeof(chunk), size - i);
+
+        err = flash_area_read(fa, off + i, chunk, n);
+        memcpy(buf + i, chunk, n);
+    }
+    flash_area_close(fa);
+    return err;
+}
+
 static void free_binary(const uint8_t *bin)
 {
     if (bin && bin == g_xip_base)
@@ -815,6 +843,14 @@ int akira_runtime_xip_write(uint32_t off, const uint8_t *bin, size_t size)
 {
     ARG_UNUSED(off);
     ARG_UNUSED(bin);
+    ARG_UNUSED(size);
+    return -ENOTSUP;
+}
+
+int akira_runtime_xip_read(uint32_t off, uint8_t *buf, size_t size)
+{
+    ARG_UNUSED(off);
+    ARG_UNUSED(buf);
     ARG_UNUSED(size);
     return -ENOTSUP;
 }

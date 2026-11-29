@@ -170,6 +170,9 @@ uint8_t *akira_runtime_xip_map(uint32_t off, size_t size);
  * the mapped region. */
 int akira_runtime_xip_write(uint32_t off, const uint8_t *bin, size_t size);
 
+/* Read `size` bytes at partition offset `off` into `buf`. */
+int akira_runtime_xip_read(uint32_t off, uint8_t *buf, size_t size);
+
 /* Start/stop a loaded instance by id */
 int akira_runtime_start(int instance_id);
 
