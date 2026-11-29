@@ -181,6 +181,13 @@
 			reg   = <0x0048A000 DT_SIZE_K(2560)>;
 		};
 
+		/* AOT apps that run in place from flash (wamrc --xip). 64 KB aligned
+		 * for the MMU; ends where image-scratch begins. */
+		xip_apps_partition: partition@710000 {
+			label = "xip_apps";
+			reg   = <0x00710000 DT_SIZE_K(9024)>;
+		};
+
 		/* Hub credentials NVS — device_id + auth token
 			* 2 × 4 KB sectors; placed after LittleFS well within 16 MB flash. */
 		hub_nvs_partition: partition@488000 {

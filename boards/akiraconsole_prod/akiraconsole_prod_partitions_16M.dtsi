@@ -31,6 +31,9 @@
  */
 
 &flash0 {
+	/* esp32s3_mini_n8.dtsi says 8 MB; the WROOM-1-N16R8 has 16 MB. */
+	reg = <0x0 DT_SIZE_M(16)>;
+
 	partitions {
 		compatible = "fixed-partitions";
 		#address-cells = <1>;

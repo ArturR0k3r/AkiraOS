@@ -157,9 +157,9 @@ extern "C"
         uint32_t size;
         uint16_t heap_kb;
         uint16_t stack_kb;
-        /** @deprecated Always 0. Kept so the on-flash registry layout
-         *  (REGISTRY_VERSION 1) stays compatible; use app_info_t.cap_mask. */
-        uint16_t permissions;
+        /** XIP AOT apps: first 64 KB block of the binary's region in the
+         *  xip_apps partition, plus 1 (it is not in LittleFS). 0 otherwise. */
+        uint16_t xip_slot;
         app_restart_config_t restart;
         uint8_t crash_count;
         int32_t container_id;  /* OCRE container ID, -1 if not loaded */

@@ -45,7 +45,6 @@ LOG_MODULE_REGISTER(app_manager, CONFIG_AKIRA_LOG_LEVEL);
 #define APPS_DIR "/lfs/apps"
 #define REGISTRY_MAGIC 0x414B4150 /* "AKAP" */
 #define REGISTRY_VERSION 1
-#define MAX_WASM_MAGIC 8
 
 /* IPC lifecycle topic — supervisor and other apps subscribe to this */
 #ifdef CONFIG_AKIRA_WASM_IPC
@@ -422,6 +421,108 @@ static int admit_install(const char *app_name, const void *binary, size_t size,
     return 0;
 }
 
+/* ===== XIP regions =====
+ * An XIP AOT (wamrc --xip) is stored in a region of the xip_apps partition,
+ * not in LittleFS, and runs in place from there. Regions are whole 64 KB
+ * blocks (the MMU page), placed first-fit. Caller holds g_registry_mutex. */
+#define XIP_BLOCK 0x10000u
+
+static int xip_alloc(size_t size)
+{
+    const uint32_t cap = akira_runtime_xip_capacity() / XIP_BLOCK;
+    const uint32_t need = DIV_ROUND_UP(size, XIP_BLOCK);
+    uint32_t moff;
+    size_t mlen;
+    bool mapped = akira_runtime_xip_mapped(&moff, &mlen);
+
+    for (uint32_t b = 0; b + need <= cap;)
+    {
+        uint32_t next = 0;
+
+        for (int i = 0; i < CONFIG_AKIRA_APP_MAX_INSTALLED; i++)
+        {
+            const app_entry_t *e = &g_registry[i];
+
+            if (e->name[0] && e->xip_slot)
+            {
+                uint32_t s = e->xip_slot - 1, end = s + DIV_ROUND_UP(e->size, XIP_BLOCK);
+
+                if (s < b + need && b < end)
+                {
+                    next = MAX(next, end);
+                }
+            }
+        }
+        /* The running XIP app's region, which may be a transient one. */
+        if (mapped && moff / XIP_BLOCK < b + need &&
+            b < moff / XIP_BLOCK + DIV_ROUND_UP(mlen, XIP_BLOCK))
+        {
+            next = MAX(next, moff / XIP_BLOCK + DIV_ROUND_UP(mlen, XIP_BLOCK));
+        }
+        if (!next)
+        {
+            return (int)b;
+        }
+        b = next;
+    }
+    return -ENOSPC;
+}
+
+/* Give an installed app's XIP binary its own region, instead of LittleFS. */
+static int save_xip_binary(app_entry_t *app, const void *binary, size_t size)
+{
+    app->xip_slot = 0; /* its old region, if any, is free again */
+    int b = xip_alloc(size);
+
+    if (b < 0)
+    {
+        LOG_ERR("XIP: no %zu-byte gap in the xip_apps partition", size);
+        return b;
+    }
+    int ret = akira_runtime_xip_write(b * XIP_BLOCK, binary, size);
+
+    if (ret < 0)
+    {
+        return ret;
+    }
+    app->xip_slot = b + 1;
+
+    /* A copy from an earlier non-XIP install would only waste LittleFS. */
+    char path[APP_PATH_MAX_LEN];
+
+    static const char *const exts[] = {".aot", ".wasm"};
+
+    for (int i = 0; i < ARRAY_SIZE(exts); i++)
+    {
+        snprintf(path, sizeof(path), "%s/%03d_%s%s", APPS_DIR, app->id, app->name, exts[i]);
+        if (fs_manager_exists(path))
+        {
+            (void)fs_manager_delete_file(path);
+        }
+    }
+    return 0;
+}
+
+/* An XIP binary with no region of its own (SD apps): write it to free space
+ * and map it. That space is free again once the app is unmapped. */
+static uint8_t *xip_place(const uint8_t *bin, size_t size)
+{
+    uint32_t off;
+    size_t len;
+
+    if (akira_runtime_xip_mapped(&off, &len))
+    {
+        return NULL; /* one XIP app at a time */
+    }
+    int b = xip_alloc(size);
+
+    if (b < 0 || akira_runtime_xip_write(b * XIP_BLOCK, bin, size) < 0)
+    {
+        return NULL;
+    }
+    return akira_runtime_xip_map(b * XIP_BLOCK, size);
+}
+
 static int install_admitted(const char *name, const void *binary, size_t size,
                             const app_manifest_t *manifest, app_source_t source,
                             const struct install_extras *x)
@@ -444,10 +545,13 @@ static int install_admitted(const char *name, const void *binary, size_t size,
         return ret;
     }
 
-    /* Check size limit */
-    if (size > CONFIG_AKIRA_APP_MAX_SIZE_KB * 1024)
+    /* Check size limit (an XIP app goes to the xip_apps partition instead) */
+    bool xip = akira_runtime_is_xip_aot(binary, size);
+    size_t max = xip ? akira_runtime_xip_capacity() : CONFIG_AKIRA_APP_MAX_SIZE_KB * 1024;
+
+    if (size > max)
     {
-        LOG_ERR("App too large: %zu > %dKB", size, CONFIG_AKIRA_APP_MAX_SIZE_KB);
+        LOG_ERR("App too large: %zu > %zu", size, max);
         return -EFBIG;
     }
 
@@ -527,7 +631,15 @@ static int install_admitted(const char *name, const void *binary, size_t size,
     strncpy(existing->name, app_name, APP_NAME_MAX_LEN);
 
     /* Save binary to flash */
-    ret = save_app_binary(app_name, binary, size);
+    if (xip)
+    {
+        ret = save_xip_binary(existing, binary, size);
+    }
+    else
+    {
+        existing->xip_slot = 0;
+        ret = save_app_binary(app_name, binary, size);
+    }
     if (ret < 0)
     {
         LOG_ERR("Failed to save app binary: %d", ret);
@@ -561,7 +673,6 @@ static int install_admitted(const char *name, const void *binary, size_t size,
         strncpy(existing->version, manifest->version, APP_VERSION_MAX_LEN);
         existing->heap_kb = manifest->heap_kb;
         existing->stack_kb = manifest->stack_kb;
-        existing->permissions = manifest->permissions;
         existing->restart = manifest->restart;
     }
     else
@@ -569,7 +680,6 @@ static int install_admitted(const char *name, const void *binary, size_t size,
         strncpy(existing->version, "0.0.0", APP_VERSION_MAX_LEN);
         existing->heap_kb = CONFIG_AKIRA_APP_DEFAULT_HEAP_KB;
         existing->stack_kb = CONFIG_AKIRA_APP_DEFAULT_STACK_KB;
-        existing->permissions = APP_PERM_NONE;
         existing->restart.enabled = false;
         existing->restart.max_retries = CONFIG_AKIRA_APP_MAX_RETRIES;
         existing->restart.delay_ms = CONFIG_AKIRA_APP_RESTART_DELAY_MS;
@@ -608,16 +718,11 @@ int app_manager_register_installed(const char *name, const char *tmp_path, size_
         return -EINVAL;
     }
 
-    if (size > CONFIG_AKIRA_APP_MAX_SIZE_KB * 1024)
-    {
-        LOG_ERR("App too large: %zu > %dKB", size, CONFIG_AKIRA_APP_MAX_SIZE_KB);
-        return -EFBIG;
-    }
-
-    /* Peek the magic bytes already written to tmp_path — validates the
-     * binary and picks the .wasm/.aot extension, same as save_app_binary()
-     * does from an in-memory buffer, just read back from disk instead. */
-    uint8_t magic[MAX_WASM_MAGIC];
+    /* Peek the header already written to tmp_path — validates the binary
+     * and picks the .wasm/.aot extension, same as save_app_binary() does
+     * from an in-memory buffer, just read back from disk instead. It also
+     * tells an XIP AOT, which goes to the xip_apps partition (flash installs). */
+    uint8_t magic[24];
     ssize_t peeked = fs_manager_read_file(tmp_path, magic, sizeof(magic));
     if (peeked < 4 || !is_valid_wasm_or_aot(magic, (size_t)peeked))
     {
@@ -625,6 +730,14 @@ int app_manager_register_installed(const char *name, const char *tmp_path, size_
         return -EINVAL;
     }
     const char *ext = binary_ext(magic, (size_t)peeked);
+    bool xip = !use_sd && akira_runtime_is_xip_aot(magic, (size_t)peeked);
+    size_t max = xip ? akira_runtime_xip_capacity() : CONFIG_AKIRA_APP_MAX_SIZE_KB * 1024;
+
+    if (size > max)
+    {
+        LOG_ERR("App too large: %zu > %zu", size, max);
+        return -EFBIG;
+    }
 
     char app_name[APP_NAME_MAX_LEN];
     strncpy(app_name, name, APP_NAME_MAX_LEN - 1);
@@ -646,7 +759,11 @@ int app_manager_register_installed(const char *name, const char *tmp_path, size_
     int ret = got == (ssize_t)size
                   ? admit_install(app_name, bin, size, source, NULL, &adm, &rec)
                   : (got < 0 ? (int)got : -EIO);
-    akira_free_buffer(bin);
+    if (ret < 0 || !xip)
+    {
+        akira_free_buffer(bin); /* an XIP binary is written from it below */
+        bin = NULL;
+    }
     if (ret < 0)
     {
         LOG_ERR("Refusing %s: %d", app_name, ret);
@@ -682,6 +799,7 @@ int app_manager_register_installed(const char *name, const char *tmp_path, size_
         {
             LOG_ERR("No free slots, max %d apps", CONFIG_AKIRA_APP_MAX_INSTALLED);
             k_mutex_unlock(&g_registry_mutex);
+            akira_free_buffer(bin);
             return -ENOMEM;
         }
         existing->id = (uint8_t)(existing - g_registry) + 1;
@@ -701,10 +819,24 @@ int app_manager_register_installed(const char *name, const char *tmp_path, size_
                  app_name, ext);
     }
 
-    ret = fs_manager_rename(tmp_path, final_path);
+    if (xip)
+    {
+        ret = save_xip_binary(existing, bin, size);
+        akira_free_buffer(bin);
+        if (ret == 0)
+        {
+            (void)fs_manager_delete_file(tmp_path);
+            strcpy(final_path, "xip_apps");
+        }
+    }
+    else
+    {
+        existing->xip_slot = 0;
+        ret = fs_manager_rename(tmp_path, final_path);
+    }
     if (ret < 0)
     {
-        LOG_ERR("Failed to move %s -> %s: %d", tmp_path, final_path, ret);
+        LOG_ERR("Failed to store %s -> %s: %d", tmp_path, final_path, ret);
         /* g_app_count is only bumped on success below, so nothing to undo
          * here. Only free the slot if we newly claimed one — a failed
          * re-registration of an EXISTING app must leave its entry intact
@@ -740,7 +872,6 @@ int app_manager_register_installed(const char *name, const char *tmp_path, size_
     strncpy(existing->version, "0.0.0", APP_VERSION_MAX_LEN);
     existing->heap_kb = CONFIG_AKIRA_APP_DEFAULT_HEAP_KB;
     existing->stack_kb = CONFIG_AKIRA_APP_DEFAULT_STACK_KB;
-    existing->permissions = APP_PERM_NONE;
     existing->restart.enabled = false;
     existing->restart.max_retries = CONFIG_AKIRA_APP_MAX_RETRIES;
     existing->restart.delay_ms = CONFIG_AKIRA_APP_RESTART_DELAY_MS;
@@ -981,51 +1112,84 @@ int app_manager_start(const char *name)
     /* Load app binary if not loaded */
     if (app->container_id < 0)
     {
-        char path[APP_PATH_MAX_LEN];
-        if (app->source == APP_SOURCE_SD) {
-            /* SD app — read directly from card, try .aot first */
-            snprintf(path, sizeof(path), "%s/%s.aot", SD_APPS_DIR, app->name);
-            if (!fs_manager_exists(path)) {
-                snprintf(path, sizeof(path), "%s/%s.wasm", SD_APPS_DIR, app->name);
-            }
-            if (!fs_manager_exists(path)) {
+        uint8_t *buffer;
+        size_t bin_size = app->size;
+
+        if (app->xip_slot)
+        {
+            /* Its own region of the xip_apps partition: no LittleFS read. */
+            buffer = akira_runtime_xip_map((app->xip_slot - 1) * XIP_BLOCK, bin_size);
+            if (!buffer)
+            {
                 k_mutex_unlock(&g_registry_mutex);
-                LOG_ERR("SD app not found (card removed?): %s", app->name);
-                return -ENOENT;
+                LOG_ERR("XIP: cannot map '%s' (another XIP app running?)", name);
+                return -EBUSY;
             }
-        } else {
-            /* Flash app — read from persistent storage */
-            snprintf(path, sizeof(path), "%s/%03d_%s.aot",
-                     APPS_DIR, app->id, app->name);
-            if (!fs_manager_exists(path)) {
-                snprintf(path, sizeof(path), "%s/%03d_%s.wasm",
+        }
+        else
+        {
+            char path[APP_PATH_MAX_LEN];
+            if (app->source == APP_SOURCE_SD) {
+                /* SD app — read directly from card, try .aot first */
+                snprintf(path, sizeof(path), "%s/%s.aot", SD_APPS_DIR, app->name);
+                if (!fs_manager_exists(path)) {
+                    snprintf(path, sizeof(path), "%s/%s.wasm", SD_APPS_DIR, app->name);
+                }
+                if (!fs_manager_exists(path)) {
+                    k_mutex_unlock(&g_registry_mutex);
+                    LOG_ERR("SD app not found (card removed?): %s", app->name);
+                    return -ENOENT;
+                }
+            } else {
+                /* Flash app — read from persistent storage */
+                snprintf(path, sizeof(path), "%s/%03d_%s.aot",
                          APPS_DIR, app->id, app->name);
+                if (!fs_manager_exists(path)) {
+                    snprintf(path, sizeof(path), "%s/%03d_%s.wasm",
+                             APPS_DIR, app->id, app->name);
+                }
             }
-        }
 
-        /* Use PSRAM-preferred allocator — app binaries can be 100+ KB */
-        uint8_t *buffer = akira_malloc_buffer(app->size);
-        if (!buffer)
-        {
-            k_mutex_unlock(&g_registry_mutex);
-            return -ENOMEM;
-        }
+            /* Use PSRAM-preferred allocator — app binaries can be 100+ KB */
+            buffer = akira_malloc_buffer(app->size);
+            if (!buffer)
+            {
+                k_mutex_unlock(&g_registry_mutex);
+                return -ENOMEM;
+            }
 
-        ssize_t bytes_read = fs_manager_read_file(path, buffer, app->size);
-        if (bytes_read < 0)
-        {
-            akira_free_buffer(buffer);
-            k_mutex_unlock(&g_registry_mutex);
-            LOG_ERR("Failed to read app binary: %s (err %zd)", path, bytes_read);
-            return (int)bytes_read;
-        }
+            ssize_t bytes_read = fs_manager_read_file(path, buffer, app->size);
+            if (bytes_read < 0)
+            {
+                akira_free_buffer(buffer);
+                k_mutex_unlock(&g_registry_mutex);
+                LOG_ERR("Failed to read app binary: %s (err %zd)", path, bytes_read);
+                return (int)bytes_read;
+            }
 
-        if (bytes_read != app->size)
-        {
-            akira_free_buffer(buffer);
-            k_mutex_unlock(&g_registry_mutex);
-            LOG_ERR("App binary size mismatch: expected %zu, got %zd", app->size, bytes_read);
-            return -EIO;
+            if (bytes_read != app->size)
+            {
+                akira_free_buffer(buffer);
+                k_mutex_unlock(&g_registry_mutex);
+                LOG_ERR("App binary size mismatch: expected %zu, got %zd", app->size, bytes_read);
+                return -EIO;
+            }
+
+            /* An XIP build with no region of its own (an SD app) runs in place
+             * from free space in xip_apps; drop the PSRAM copy. */
+            if (akira_runtime_is_xip_aot(buffer, bin_size))
+            {
+                uint8_t *xip = xip_place(buffer, bin_size);
+
+                akira_free_buffer(buffer);
+                if (!xip)
+                {
+                    k_mutex_unlock(&g_registry_mutex);
+                    LOG_ERR("XIP: cannot place '%s' in the xip_apps partition", name);
+                    return -EBUSY;
+                }
+                buffer = xip;
+            }
         }
 
         /* Install into Akira runtime (saves binary + creates container). */
@@ -1058,7 +1222,7 @@ int app_manager_start(const char *name)
         /* Hand the read buffer over instead of having the runtime copy it:
          * no second full copy of the app in PSRAM while it loads. */
         int load_ret = akira_runtime_install_admitted_owned(
-            name, buffer, app->size,
+            name, buffer, bin_size,
             json_len > 0 ? manifest_json : NULL,
             json_len > 0 ? (size_t)json_len : 0,
             have_rec ? &rec : NULL);
@@ -2273,6 +2437,58 @@ static void app_manager_on_runtime_exit(int slot, int exit_code)
 }
 
 #if defined(CONFIG_AKIRA_SD_XIP)
+/* Load an owned binary as a transient app (not in the registry) and start it.
+ * `buffer` is consumed on every outcome. */
+static int run_transient(const char *name, uint8_t *buffer, size_t size,
+                         const char *json, size_t json_len)
+{
+    /* ---- Load into WAMR ----
+     * _owned() hands `buffer` off directly as WAMR's durable binary copy
+     * instead of making a second PSRAM copy internally — it is consumed on
+     * every outcome, so it must not be freed here. */
+    int container_id = akira_runtime_install_with_manifest_owned(
+        name, buffer, size, json, json_len);
+
+    if (container_id < 0) {
+        LOG_ERR("XIP: failed to load WASM '%s': %d", name, container_id);
+        return container_id;
+    }
+
+    /* ---- Reserve transient slot ---- */
+    k_mutex_lock(&g_registry_mutex, K_FOREVER);
+    transient_entry_t *slot = alloc_transient_slot();
+    if (!slot) {
+        k_mutex_unlock(&g_registry_mutex);
+        akira_runtime_destroy(container_id);
+        LOG_ERR("XIP: no free transient slots");
+        return -ENOSPC;
+    }
+    strncpy(slot->name, name, APP_NAME_MAX_LEN - 1);
+    slot->name[APP_NAME_MAX_LEN - 1] = '\0';
+    slot->container_id = container_id;
+    slot->state = APP_STATE_STOPPED;
+    k_mutex_unlock(&g_registry_mutex);
+
+    /* ---- Start execution ---- */
+    int ret = akira_runtime_start(container_id);
+    if (ret < 0) {
+        k_mutex_lock(&g_registry_mutex, K_FOREVER);
+        transient_entry_t *t = find_transient_by_name(name);
+        if (t) { free_transient_slot(t); }
+        k_mutex_unlock(&g_registry_mutex);
+        akira_runtime_destroy(container_id);
+        LOG_ERR("XIP: failed to start '%s': %d", name, ret);
+        return ret;
+    }
+
+    k_mutex_lock(&g_registry_mutex, K_FOREVER);
+    transient_entry_t *running = find_transient_by_name(name);
+    if (running) { running->state = APP_STATE_RUNNING; }
+    k_mutex_unlock(&g_registry_mutex);
+
+    return 0;
+}
+
 /**
  * @brief Run a WASM app directly from SD card without installing it to flash.
  *
@@ -2386,6 +2602,21 @@ int app_manager_run_from_sd(const char *name_or_path)
     }
     akira_sd_card_set_transfer_active(false);
 
+    /* An XIP build runs in place from free space in xip_apps: drop the
+     * PSRAM copy, so its code takes no PSRAM. */
+    if (akira_runtime_is_xip_aot(buffer, (size_t)size)) {
+        k_mutex_lock(&g_registry_mutex, K_FOREVER);
+        uint8_t *xip = xip_place(buffer, (size_t)size);
+        k_mutex_unlock(&g_registry_mutex);
+
+        akira_free_buffer(buffer);
+        if (!xip) {
+            LOG_ERR("SD XIP: cannot place '%s' in the xip_apps partition", name);
+            return -EBUSY;
+        }
+        buffer = xip;
+    }
+
     /* ---- Optional sidecar JSON manifest ---- */
     char *json = akira_malloc_buffer(512);
     if (!json) {
@@ -2411,52 +2642,13 @@ int app_manager_run_from_sd(const char *name_or_path)
         }
     }
 
-    /* ---- Load into WAMR ----
-     * _owned() hands `buffer` off directly as WAMR's durable binary copy
-     * instead of making a second PSRAM copy internally — it is consumed on
-     * every outcome, so it must not be freed here. */
-    int container_id = akira_runtime_install_with_manifest_owned(
-        name, buffer, (size_t)size,
-        json_len > 0 ? json : NULL,
-        json_len > 0 ? (size_t)json_len : 0);
+    int ret = run_transient(name, buffer, (size_t)size,
+                            json_len > 0 ? json : NULL,
+                            json_len > 0 ? (size_t)json_len : 0);
     akira_free_buffer(json);
-
-    if (container_id < 0) {
-        LOG_ERR("SD XIP: failed to load WASM '%s': %d", name, container_id);
-        return container_id;
-    }
-
-    /* ---- Reserve transient slot ---- */
-    k_mutex_lock(&g_registry_mutex, K_FOREVER);
-    transient_entry_t *slot = alloc_transient_slot();
-    if (!slot) {
-        k_mutex_unlock(&g_registry_mutex);
-        akira_runtime_destroy(container_id);
-        LOG_ERR("SD XIP: no free transient slots");
-        return -ENOSPC;
-    }
-    strncpy(slot->name, name, APP_NAME_MAX_LEN - 1);
-    slot->name[APP_NAME_MAX_LEN - 1] = '\0';
-    slot->container_id = container_id;
-    slot->state = APP_STATE_STOPPED;
-    k_mutex_unlock(&g_registry_mutex);
-
-    /* ---- Start execution ---- */
-    int ret = akira_runtime_start(container_id);
     if (ret < 0) {
-        k_mutex_lock(&g_registry_mutex, K_FOREVER);
-        transient_entry_t *t = find_transient_by_name(name);
-        if (t) { free_transient_slot(t); }
-        k_mutex_unlock(&g_registry_mutex);
-        akira_runtime_destroy(container_id);
-        LOG_ERR("SD XIP: failed to start '%s': %d", name, ret);
         return ret;
     }
-
-    k_mutex_lock(&g_registry_mutex, K_FOREVER);
-    transient_entry_t *running = find_transient_by_name(name);
-    if (running) { running->state = APP_STATE_RUNNING; }
-    k_mutex_unlock(&g_registry_mutex);
 
     LOG_INF("SD XIP: running '%s' directly from SD card", name);
     return 0;
