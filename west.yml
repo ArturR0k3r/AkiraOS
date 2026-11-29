@@ -15,6 +15,16 @@ manifest:
       revision: d16f743f418ff29048b9ad0ce521033b34df42f8  # AkiraOS_Patch (ESP32-S3 AOT cache-coherency fix + PSRAM tables)
       path: modules/lib/wasm-micro-runtime
 
+    # Espressif HAL, AkiraOS fork: overrides Zephyr's pin. Stalls the other CPU
+    # during flash erase/write and MMU ops while XIP app code is mapped.
+    - name: hal_espressif
+      url: https://github.com/PenEngineering/hal_espressif
+      revision: 90364068962c1f5d5b312b725d5fc50561fba707  # AkiraConsole-fix
+      path: modules/hal/espressif
+      west-commands: west/west-commands.yml
+      groups:
+        - hal
+
     # TensorFlow Lite Micro for AkiraClaw edge AI (CONFIG_AKIRA_TFLITE_MICRO).
     - name: tflite-micro
       url: https://github.com/zephyrproject-rtos/tflite-micro
