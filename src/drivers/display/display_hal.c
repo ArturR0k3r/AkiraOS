@@ -60,11 +60,15 @@ static const struct pwm_dt_spec bl_pwm = PWM_DT_SPEC_GET(BL_PWM_NODE);
 /* Display reset is handled by the ST7789V driver via device tree reset-gpios.
  * Do not manually control GPIO15 (RESET) - driver manages hardware reset timing. */
 
-/* Dedicated blit thread, pinned to core0 — the opposite core from WASM app
- * threads (pinned core1, akira_runtime.c) — so app compute for frame N+1
- * overlaps the blit of frame N instead of serializing on one core. */
-#define COMPOSITOR_CORE_ID 0
-
+/* Dedicated blit thread: app compute for frame N+1 overlaps the blit of
+ * frame N.  It floats across both cores and runs one priority step above
+ * apps (CONFIG_AKIRA_DISPLAY_COMPOSITOR_PRIORITY), so whichever core is free
+ * takes it as soon as a frame is presented.  It used to be pinned to core0
+ * at app priority, on the premise that app threads were pinned to core1 —
+ * they never were.  Core0 also hosts the GPIO ISRs, the Wi-Fi blob and, once
+ * the net stream engine is up, the cooperative system workqueue, so anything
+ * that held core0 for a moment stopped every frame, and an app waiting in
+ * display_flush() froze with it. */
 static void compositor_thread_fn(void *p1, void *p2, void *p3)
 {
     ARG_UNUSED(p1);
@@ -236,12 +240,7 @@ int akira_display_hal_init(void)
                     compositor_thread_fn, NULL, NULL, NULL,
                     CONFIG_AKIRA_DISPLAY_COMPOSITOR_PRIORITY,
                     0, K_FOREVER);
-#if defined(CONFIG_SCHED_CPU_MASK)
-    /* Only linked in with CONFIG_SCHED_CPU_MASK; on a single-core (or
-     * unpinned) board the scheduler places the thread and the overlap this
-     * buys is simply not available. */
-    k_thread_cpu_pin(&compositor_tid, COMPOSITOR_CORE_ID);
-#endif
+    (void)k_thread_name_set(&compositor_tid, "compositor");
     k_thread_start(&compositor_tid);
 
     return 0;

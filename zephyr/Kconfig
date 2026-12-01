@@ -213,10 +213,13 @@ config AKIRA_DISPLAY_COMPOSITOR_STACK_SIZE
 
 config AKIRA_DISPLAY_COMPOSITOR_PRIORITY
     int "Display compositor thread scheduling priority"
-    default 14
+    default 13
     depends on AKIRA_WASM_RUNTIME
     help
       Preemptive thread priority for the display compositor thread.
+      Keep it one step above AKIRA_WASM_APP_PRIORITY: the thread sleeps
+      until a frame is presented, then must get a core at once, or the app
+      waiting in display_flush() stalls behind other app-priority threads.
 
 config MAX_CONTAINERS
     int "Maximum number of concurrently loaded WASM containers"
