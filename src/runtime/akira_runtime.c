@@ -661,12 +661,212 @@ int akira_runtime_init(void)
 #endif
 }
 
+#if defined(CONFIG_SOC_SERIES_ESP32S3) && DT_NODE_EXISTS(DT_NODELABEL(xip_apps_partition))
+#include <spi_flash_mmap.h>
+#include <hal/cache_hal.h>
+#include <zephyr/storage/flash_map.h>
+#include <zephyr/sys/byteorder.h>
+
+/* AOT apps built with wamrc --xip live in regions of the xip_apps partition
+ * (placed by the app manager) and run in place. One at a time is mapped: the
+ * mapping stands in for the owned binary copy, is never copied, and is
+ * unmapped wherever an owned binary would be freed. */
+static spi_flash_mmap_handle_t g_xip_handle;
+static const uint8_t *g_xip_base;
+static uint32_t g_xip_off;
+static size_t g_xip_len;
+
+/* Called by the Espressif flash driver before each erase/program: while XIP
+ * code is mapped it stalls the other CPU, so no cache fill reads flash
+ * mid-operation (it would read 0xFF and execute garbage). */
+bool esp_flash_xip_active(void)
+{
+    return g_xip_base != NULL;
+}
+
+size_t akira_runtime_xip_capacity(void)
+{
+    return FIXED_PARTITION_SIZE(xip_apps_partition);
+}
+
+bool akira_runtime_xip_mapped(uint32_t *off, size_t *size)
+{
+    *off = g_xip_off;
+    *size = g_xip_len;
+    return g_xip_base != NULL;
+}
+
+bool akira_runtime_is_xip_aot(const uint8_t *bin, size_t size)
+{
+    /* The first section is target_info; its e_type is 4 for wamrc --xip. */
+    return size > 22 && memcmp(bin, "\0aot", 4) == 0 &&
+           sys_get_le32(bin + 8) == 0 && sys_get_le16(bin + 20) == 4;
+}
+
+uint8_t *akira_runtime_xip_map(uint32_t off, size_t size)
+{
+    const void *p;
+
+    if (g_xip_base || off + size > FIXED_PARTITION_SIZE(xip_apps_partition))
+    {
+        return NULL;
+    }
+    if (spi_flash_mmap(FIXED_PARTITION_OFFSET(xip_apps_partition) + off, size,
+                       SPI_FLASH_MMAP_DATA, &p, &g_xip_handle) != ESP_OK)
+    {
+        LOG_ERR("XIP: cannot map 0x%x+%u", off, (unsigned)size);
+        return NULL;
+    }
+    if (!akira_runtime_is_xip_aot(p, size))
+    {
+        LOG_ERR("XIP: no XIP AOT file at 0x%x", off);
+        spi_flash_munmap(g_xip_handle);
+        return NULL;
+    }
+    /* Mapping invalidates only the data-bus range. The code runs through
+     * the instruction-bus alias, whose cache may still hold lines from
+     * whatever last used those addresses (e.g. an app run from PSRAM). */
+    cache_hal_invalidate_addr((uint32_t)p + 0x06000000, ROUND_UP(size, 4));
+    g_xip_base = p;
+    g_xip_off = off;
+    g_xip_len = size;
+    LOG_INF("XIP: %u-byte AOT at 0x%x mapped at %p", (unsigned)size, off, p);
+    return (uint8_t *)p;
+}
+
+int akira_runtime_xip_write(uint32_t off, const uint8_t *bin, size_t size)
+{
+    if (off + size > FIXED_PARTITION_SIZE(xip_apps_partition))
+    {
+        return -EFBIG;
+    }
+    if (g_xip_base && off < g_xip_off + g_xip_len && g_xip_off < off + size)
+    {
+        return -EBUSY; /* the running XIP app's code */
+    }
+
+    const struct flash_area *fa;
+
+    if (flash_area_open(FIXED_PARTITION_ID(xip_apps_partition), &fa) != 0)
+    {
+        return -ENODEV;
+    }
+    LOG_INF("XIP: writing %u bytes at 0x%x", (unsigned)size, off);
+    int err = flash_area_erase(fa, off, ROUND_UP(size, 4096));
+
+    /* Write through internal RAM: the source may be in PSRAM, which is not
+     * reachable while the flash write has the cache disabled. */
+    uint8_t chunk[256];
+
+    for (size_t i = 0; !err && i < size; i += sizeof(chunk))
+    {
+        size_t n = MIN(sizeof(chunk), size - i);
+
+        memcpy(chunk, bin + i, n);
+        memset(chunk + n, 0xFF, sizeof(chunk) - n);
+        err = flash_area_write(fa, off + i, chunk, ROUND_UP(n, 4));
+    }
+    flash_area_close(fa);
+    if (err)
+    {
+        LOG_ERR("XIP: flash write failed: %d", err);
+    }
+    return err;
+}
+
+int akira_runtime_xip_read(uint32_t off, uint8_t *buf, size_t size)
+{
+    if (off + size > FIXED_PARTITION_SIZE(xip_apps_partition))
+    {
+        return -EFBIG;
+    }
+
+    const struct flash_area *fa;
+
+    if (flash_area_open(FIXED_PARTITION_ID(xip_apps_partition), &fa) != 0)
+    {
+        return -ENODEV;
+    }
+    /* Read through internal RAM: `buf` may be in PSRAM, as in xip_write. */
+    uint8_t chunk[256];
+    int err = 0;
+
+    for (size_t i = 0; !err && i < size; i += sizeof(chunk))
+    {
+        size_t n = MIN(sizeof(chunk), size - i);
+
+        err = flash_area_read(fa, off + i, chunk, n);
+        memcpy(buf + i, chunk, n);
+    }
+    flash_area_close(fa);
+    return err;
+}
+
+static void free_binary(const uint8_t *bin)
+{
+    if (bin && bin == g_xip_base)
+    {
+        g_xip_base = NULL;
+        spi_flash_munmap(g_xip_handle);
+        return;
+    }
+    akira_free_buffer((void *)bin);
+}
+#else
+size_t akira_runtime_xip_capacity(void)
+{
+    return 0;
+}
+
+bool akira_runtime_xip_mapped(uint32_t *off, size_t *size)
+{
+    ARG_UNUSED(off);
+    ARG_UNUSED(size);
+    return false;
+}
+
+bool akira_runtime_is_xip_aot(const uint8_t *bin, size_t size)
+{
+    ARG_UNUSED(bin);
+    ARG_UNUSED(size);
+    return false;
+}
+
+uint8_t *akira_runtime_xip_map(uint32_t off, size_t size)
+{
+    ARG_UNUSED(off);
+    ARG_UNUSED(size);
+    return NULL;
+}
+
+int akira_runtime_xip_write(uint32_t off, const uint8_t *bin, size_t size)
+{
+    ARG_UNUSED(off);
+    ARG_UNUSED(bin);
+    ARG_UNUSED(size);
+    return -ENOTSUP;
+}
+
+int akira_runtime_xip_read(uint32_t off, uint8_t *buf, size_t size)
+{
+    ARG_UNUSED(off);
+    ARG_UNUSED(buf);
+    ARG_UNUSED(size);
+    return -ENOTSUP;
+}
+
+static void free_binary(const uint8_t *bin)
+{
+    akira_free_buffer((void *)bin);
+}
+#endif
+
 /* An owned load buffer (see load_wasm_ex) is consumed on every failure path. */
 static inline void release_owned(bool take_ownership, const uint8_t *buffer)
 {
     if (take_ownership && buffer)
     {
-        akira_free_buffer((void *)buffer);
+        free_binary(buffer);
     }
 }
 
@@ -914,7 +1114,7 @@ static int load_wasm_ex(const uint8_t *buffer, uint32_t size,
 
     if (!module)
     {
-        akira_free_buffer(owned_binary);
+        free_binary(owned_binary);
         LOG_ERR("wasm_runtime_load failed: %s", error_buf);
         g_apps[slot].used = false; /* release reserved slot */
         return -EIO;
@@ -1183,7 +1383,7 @@ thread_exit:
         uint8_t *bin = app->wasm_binary;
 
         app->wasm_binary = NULL;
-        akira_free_buffer(bin);
+        free_binary(bin);
     }
     if (app->hash_valid)
     {
@@ -1271,7 +1471,7 @@ static void reclaim_dead_slot(int slot, int exit_code)
         uint8_t *bin = app->wasm_binary;
 
         app->wasm_binary = NULL;
-        akira_free_buffer(bin);
+        free_binary(bin);
     }
     if (app->hash_valid)
     {
@@ -1947,7 +2147,7 @@ int akira_runtime_destroy(int instance_id)
     /* Free owned binary AFTER unload — WAMR keeps raw string pointers into it */
     if (app->wasm_binary)
     {
-        akira_free_buffer(app->wasm_binary);
+        free_binary(app->wasm_binary);
         app->wasm_binary = NULL;
     }
 #endif

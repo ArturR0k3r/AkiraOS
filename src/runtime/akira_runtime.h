@@ -149,6 +149,30 @@ int akira_runtime_load_wasm(const uint8_t *buffer, uint32_t size);
  */
 int akira_runtime_load_wasm_owned(uint8_t *buffer, uint32_t size);
 
+/* Size of the xip_apps flash partition (0 if there is none). AOT files built
+ * with wamrc --xip are stored in regions of it and run in place. */
+size_t akira_runtime_xip_capacity(void);
+
+/* True if an XIP app's region is mapped (only one is at a time); sets its
+ * partition offset and size. */
+bool akira_runtime_xip_mapped(uint32_t *off, size_t *size);
+
+/* True if `bin` is an AOT file built with wamrc --xip. */
+bool akira_runtime_is_xip_aot(const uint8_t *bin, size_t size);
+
+/* Map the XIP AOT file at partition offset `off` (64 KB aligned) so it runs
+ * in place. Pass the result to an _owned() load or install call, which
+ * unmaps it when the app is destroyed. NULL if there is no such file or
+ * another region is mapped. */
+uint8_t *akira_runtime_xip_map(uint32_t off, size_t size);
+
+/* Erase and write `bin` at partition offset `off`. -EBUSY if that overlaps
+ * the mapped region. */
+int akira_runtime_xip_write(uint32_t off, const uint8_t *bin, size_t size);
+
+/* Read `size` bytes at partition offset `off` into `buf`. */
+int akira_runtime_xip_read(uint32_t off, uint8_t *buf, size_t size);
+
 /* Start/stop a loaded instance by id */
 int akira_runtime_start(int instance_id);
 
