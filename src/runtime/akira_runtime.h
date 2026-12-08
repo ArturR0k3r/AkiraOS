@@ -166,6 +166,11 @@ bool akira_runtime_is_xip_aot(const uint8_t *bin, size_t size);
  * another region is mapped. */
 uint8_t *akira_runtime_xip_map(uint32_t off, size_t size);
 
+/* Patch an XIP binary's text relocations (firmware addresses) in place, in
+ * RAM: the loader cannot patch it once it is in flash. Call before
+ * akira_runtime_xip_write(). */
+int akira_runtime_xip_patch(uint8_t *bin, size_t size);
+
 /* Erase and write `bin` at partition offset `off`. -EBUSY if that overlaps
  * the mapped region. */
 int akira_runtime_xip_write(uint32_t off, const uint8_t *bin, size_t size);

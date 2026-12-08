@@ -468,8 +468,11 @@ static int xip_alloc(size_t size)
     return -ENOSPC;
 }
 
-/* Give an installed app's XIP binary its own region, instead of LittleFS. */
-static int save_xip_binary(app_entry_t *app, const void *binary, size_t size)
+/* Give an installed app's XIP binary its own region, instead of LittleFS.
+ * The region holds it patched for this firmware, so `rec` is rebound to the
+ * patched bytes (admission ran on the original ones). */
+static int save_xip_binary(app_entry_t *app, const void *binary, size_t size,
+                           struct akira_admission_record *rec)
 {
     app->xip_slot = 0; /* its old region, if any, is free again */
     int b = xip_alloc(size);
@@ -479,7 +482,24 @@ static int save_xip_binary(app_entry_t *app, const void *binary, size_t size)
         LOG_ERR("XIP: no %zu-byte gap in the xip_apps partition", size);
         return b;
     }
-    int ret = akira_runtime_xip_write(b * XIP_BLOCK, binary, size);
+    uint8_t *patched = akira_malloc_buffer(size);
+
+    if (!patched)
+    {
+        return -ENOMEM;
+    }
+    memcpy(patched, binary, size);
+    int ret = akira_runtime_xip_patch(patched, size);
+
+    if (ret == 0)
+    {
+        ret = app_compute_hash(patched, size, rec->binary_sha256) == 0 ? 0 : -EIO;
+    }
+    if (ret == 0)
+    {
+        ret = akira_runtime_xip_write(b * XIP_BLOCK, patched, size);
+    }
+    akira_free_buffer(patched);
 
     if (ret < 0)
     {
@@ -505,7 +525,7 @@ static int save_xip_binary(app_entry_t *app, const void *binary, size_t size)
 
 /* An XIP binary with no region of its own (SD apps): write it to free space
  * and map it. That space is free again once the app is unmapped. */
-static uint8_t *xip_place(const uint8_t *bin, size_t size)
+static uint8_t *xip_place(uint8_t *bin, size_t size)
 {
     uint32_t off;
     size_t len;
@@ -516,7 +536,8 @@ static uint8_t *xip_place(const uint8_t *bin, size_t size)
     }
     int b = xip_alloc(size);
 
-    if (b < 0 || akira_runtime_xip_write(b * XIP_BLOCK, bin, size) < 0)
+    if (b < 0 || akira_runtime_xip_patch(bin, size) < 0 ||
+        akira_runtime_xip_write(b * XIP_BLOCK, bin, size) < 0)
     {
         return NULL;
     }
@@ -633,7 +654,7 @@ static int install_admitted(const char *name, const void *binary, size_t size,
     /* Save binary to flash */
     if (xip)
     {
-        ret = save_xip_binary(existing, binary, size);
+        ret = save_xip_binary(existing, binary, size, &rec);
     }
     else
     {
@@ -821,7 +842,7 @@ int app_manager_register_installed(const char *name, const char *tmp_path, size_
 
     if (xip)
     {
-        ret = save_xip_binary(existing, bin, size);
+        ret = save_xip_binary(existing, bin, size, &rec);
         akira_free_buffer(bin);
         if (ret == 0)
         {

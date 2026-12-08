@@ -734,6 +734,22 @@ uint8_t *akira_runtime_xip_map(uint32_t off, size_t size)
     return (uint8_t *)p;
 }
 
+int akira_runtime_xip_patch(uint8_t *bin, size_t size)
+{
+    char err[128];
+
+    /* Loading from RAM applies the text relocations in place. */
+    wasm_module_t m = wasm_runtime_load(bin, size, err, sizeof(err));
+
+    if (!m)
+    {
+        LOG_ERR("XIP: cannot patch: %s", err);
+        return -EINVAL;
+    }
+    wasm_runtime_unload(m);
+    return 0;
+}
+
 int akira_runtime_xip_write(uint32_t off, const uint8_t *bin, size_t size)
 {
     if (off + size > FIXED_PARTITION_SIZE(xip_apps_partition))
@@ -837,6 +853,13 @@ uint8_t *akira_runtime_xip_map(uint32_t off, size_t size)
     ARG_UNUSED(off);
     ARG_UNUSED(size);
     return NULL;
+}
+
+int akira_runtime_xip_patch(uint8_t *bin, size_t size)
+{
+    ARG_UNUSED(bin);
+    ARG_UNUSED(size);
+    return -ENOTSUP;
 }
 
 int akira_runtime_xip_write(uint32_t off, const uint8_t *bin, size_t size)
