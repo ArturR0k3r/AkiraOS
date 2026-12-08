@@ -10,6 +10,12 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased] — AkiraConsole firmware
 
 ### Added
+- `feat(api)`: `raster_tris` WASM native draws depth-sorted, textured, Gouraud-shaded triangle batches in firmware.
+- `feat(shell)`: `akira mem -c` lists every chunk of the PSRAM heap.
+- `perf(runtime)`: `sqrtf` uses the Xtensa FPU, so WASM `f32.sqrt` no longer runs a software loop.
+- `fix(runtime)`: XIP binaries have their text relocations patched in RAM before they are written to flash.
+- `fix(wifi)`: Wi-Fi no longer goes deaf or times out: `hal_espressif` pins the Wi-Fi task to core 0, net pools and the net_mgmt queue are larger, and DHCP may outlast the connect timeout.
+- `fix(akiraplay)`: The store holds up to 128 apps, and a preview is retried on a new connection when the old one has died.
 - `feat(runtime)`: AOT apps built with `wamrc --xip` run in place from flash instead of being copied into PSRAM, so Doom-sized apps (~900 KB) start without a PSRAM image. Prod gets a 9 MB `xip_apps` partition at 0x710000 (its flash is now declared as the WROOM-1-N16R8's 16 MB). Each installed XIP app has its own 64 KB-aligned region (`app_info_t.xip_slot`, in place of the always-0 `permissions` field, so the registry layout is unchanged); an SD XIP app is written to free space when it starts. One XIP app is mapped at a time.
 - `feat(shell)`: `akira peek <app> <addr> [words]` prints up to 64 words of a running app's linear memory (`akira_runtime_peek()`), to look at an app stuck in a loop through a breadcrumb it keeps in memory.
 - `feat(runtime)`: An app's manifest `"stack_kb"` now sets its thread stack. AOT apps keep their call frames on that stack, and deep engines (a Build-engine game) need more than the 8 KB default. A larger request gets its own internal-SRAM stack while the app runs, first from the libc malloc arena (on ESP32-S3 the DRAM left after `.bss`, ~12 KB on Prod and otherwise unused), then from the kernel heap; the app fails to start with -ENOMEM if neither has the block. At most `CONFIG_AKIRA_WASM_APP_STACK_MAX_KB` (default 16, 0 ignores the key); other apps keep the pre-allocated stack.
