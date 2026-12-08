@@ -360,7 +360,11 @@ endif()
 if(CONFIG_AKIRA_WASM_RUNTIME)
     zephyr_library_sources(
         ${AKIRA_OS_DIR}/src/api/akira_export_api.c
+        ${AKIRA_OS_DIR}/src/api/akira_raster_api.c
     )
+    # Per-pixel loop dominates app frame time; -O3 unswitches its flag branches.
+    set_source_files_properties(${AKIRA_OS_DIR}/src/api/akira_raster_api.c
+        PROPERTIES COMPILE_OPTIONS -O3)
 endif()
 
 if(CONFIG_GPIO)
