@@ -141,7 +141,9 @@ static void wifi_event_handler(struct net_mgmt_event_callback *cb,
             fire_event(WIFI_MGR_EVT_CONNECT_FAILED);
             return;
         }
-        /* L2 up — wait for IP assignment before declaring CONNECTED */
+        /* L2 up — wait for IP assignment before declaring CONNECTED. DHCP can
+         * outlast the connect timeout, which only guards association. */
+        k_work_cancel_delayable(&connect_timeout_work);
         LOG_DBG("WiFi L2 connected, waiting for IP");
         break;
     }
