@@ -684,6 +684,20 @@ bool esp_flash_xip_active(void)
     return g_xip_base != NULL;
 }
 
+#if defined(__XTENSA__)
+#include <xtensa/config/core-isa.h>
+#if XCHAL_HAVE_FP_SQRT
+/* picolibc's sqrtf is a software loop; libgcc's uses the FPU sqrt steps.
+ * Both are correctly rounded. WASM f32.sqrt reaches this via aot_sqrtf. The
+ * link already allows multiple definitions, so this one is taken first. */
+float __ieee754_sqrtf(float x);
+float sqrtf(float x)
+{
+    return __ieee754_sqrtf(x);
+}
+#endif
+#endif
+
 size_t akira_runtime_xip_capacity(void)
 {
     return FIXED_PARTITION_SIZE(xip_apps_partition);
