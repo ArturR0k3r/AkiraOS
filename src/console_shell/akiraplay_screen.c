@@ -54,7 +54,7 @@ LOG_MODULE_REGISTER(akira_play_screen, CONFIG_AKIRA_LOG_LEVEL);
 
 #define PLAY_HOST "console.app.akiraos.dev"
 #define PLAY_CATALOGUE_PATH "/catalog/catalogue.json"
-#define PLAY_JSON_BUF_SIZE 16384
+#define PLAY_JSON_BUF_SIZE (128 * 1024)
 #define PLAY_PKG_BUF_SIZE (256 * 1024)
 #define PLAY_FETCH_TIMEOUT_MS 15000
 #define PLAY_DOWNLOAD_TIMEOUT_MS 30000
@@ -127,7 +127,7 @@ static play_job_t g_job;
 static bool g_job_shown; /* the frame announcing g_job has been painted */
 
 static int g_count;                       /* total entries parsed */
-static int g_filtered[CATALOGUE_MAX_APPS]; /* indices into g_entries */
+static int g_filtered[CATALOGUE_MAX_APPS] __attribute__((section(".ext_ram.bss"))); /* indices into g_entries */
 static int g_filtered_count;
 static int g_sel, g_scroll; /* g_scroll = first fully visible row */
 static anim_t g_hl;         /* highlight position, px from the list's origin */
@@ -309,6 +309,7 @@ static int fetch_catalogue(void)
         return parsed;
     }
     g_count = parsed;
+    LOG_DBG("catalogue %d bytes, %d apps", n, parsed);
     g_thumb_idx = -1; /* g_entries was just overwritten, drop the stale cache */
     g_thumb_valid = false;
     return 0;
@@ -339,13 +340,22 @@ static void ensure_thumbnail(int idx)
     /* g_url_host unused past this point — thumbnail_url is always
      * same-origin as PLAY_HOST */
 
-    int handle = catalog_session_ensure();
-    if (handle < 0) {
-        return;
+    /* The keep-alive session may have died since the last request, so a
+     * failed fetch drops it and tries once more on a new one. */
+    int n = -ENOTCONN;
+    for (int attempt = 0; attempt < 2 && n != (int)sizeof(g_thumb_packed); attempt++) {
+        int handle = catalog_session_ensure();
+        if (handle >= 0) {
+            n = catalog_https_get_on(handle, PLAY_HOST, g_thumb_url_path, g_thumb_packed,
+                                     sizeof(g_thumb_packed), PLAY_FETCH_TIMEOUT_MS);
+        } else {
+            n = handle;
+        }
+        LOG_DBG("thumb got %d", n);
+        if (n != (int)sizeof(g_thumb_packed)) {
+            catalog_session_close();
+        }
     }
-
-    int n = catalog_https_get_on(handle, PLAY_HOST, g_thumb_url_path, g_thumb_packed,
-                                 sizeof(g_thumb_packed), PLAY_FETCH_TIMEOUT_MS);
     if (n != (int)sizeof(g_thumb_packed)) {
         return; /* wrong size — corrupt or mismatched contract, skip silently */
     }
