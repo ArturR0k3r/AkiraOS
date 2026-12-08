@@ -179,8 +179,15 @@ static int cmd_mem_report(const struct shell *sh, size_t argc, char **argv)
                     i, heaps[i]->init_mem, heaps[i]->init_bytes,
                     st.allocated_bytes, st.free_bytes, st.max_allocated_bytes);
 #ifdef CONFIG_SYS_HEAP_INFO
+        /* "-c" also lists every chunk of the PSRAM heap (used '*', free
+         * '-'/'.'); chunk N is at heap address + N * 8. */
+        bool psram = (uintptr_t)heaps[i]->heap >= 0x3c000000 &&
+                     (uintptr_t)heaps[i]->heap < 0x3e000000;
+
         if (argc > 1 && strcmp(argv[1], "-v") == 0) {
             sys_heap_print_info(heaps[i], false);
+        } else if (argc > 1 && strcmp(argv[1], "-c") == 0 && psram) {
+            sys_heap_print_info(heaps[i], true);
         }
 #endif
     }
