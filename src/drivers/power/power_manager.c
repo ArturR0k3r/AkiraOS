@@ -5,7 +5,7 @@
 
 #define LOG_MODULE_NAME akira_power_manager
 #include <zephyr/logging/log.h>
-LOG_MODULE_REGISTER(akira_power_manager, CONFIG_AKIRA_LOG_LEVEL);
+LOG_MODULE_REGISTER(akira_power_manager, LOG_LEVEL_INF);
 
 /**
  * @file power_manager.c
