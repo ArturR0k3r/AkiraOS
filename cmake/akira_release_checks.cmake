@@ -60,6 +60,12 @@ if(CONFIG_AKIRA_WASM_RUNTIME AND NOT CONFIG_AKIRA_REQUIRE_SIGNED_APPS)
   endif()
 endif()
 
+# --- Entropy ----------------------------------------------------------------
+if(CONFIG_TEST_RANDOM_GENERATOR)
+  list(APPEND _akira_findings
+    "CONFIG_TEST_RANDOM_GENERATOR=y - random numbers (including crypto keys) are predictable")
+endif()
+
 if(CONFIG_AKIRA_SANDBOX_SELFTEST)
   list(APPEND _akira_findings
     "CONFIG_AKIRA_SANDBOX_SELFTEST=y - apps can call selftest_fault() to crash their own thread on purpose")

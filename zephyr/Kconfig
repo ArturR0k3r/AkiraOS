@@ -430,6 +430,17 @@ config AKIRA_SX1262
       Binds to the semtech,sx1262 devicetree node; Zephyr's own LoRa driver
       must be off (CONFIG_LORA=n).
 
+config AKIRA_SX1262_ENTROPY
+    bool "SX1262 RX noise as Zephyr entropy source"
+    depends on AKIRA_SX1262
+    depends on ENTROPY_GENERATOR
+    select ENTROPY_HAS_DRIVER
+    help
+      Registers the semtech,sx1262 node as an entropy device (point
+      zephyr,entropy at it) for MCUs without a TRNG. Samples the
+      RandomNumberGen registers in RX with LNA and mixer off. Not a
+      certified TRNG: use it to seed CTR_DRBG_CSPRNG_GENERATOR.
+
 if AKIRA_SX1262
 
 config AKIRA_SX1262_FREQUENCY_HZ

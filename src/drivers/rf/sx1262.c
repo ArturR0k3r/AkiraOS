@@ -642,6 +642,8 @@ static radio_handle_t sx1262_handle = {
 	.capabilities = RADIO_CAP_TX | RADIO_CAP_RX | RADIO_CAP_LOW_POWER |
 			RADIO_CAP_BAND_SUBGHZ | RADIO_CAP_MOD_LORA,
 	.ops          = &sx1262_ops,
+	/* Static init: the entropy path may lock it before registration. */
+	.lock         = Z_MUTEX_INITIALIZER(sx1262_handle.lock),
 };
 
 radio_handle_t *sx1262_get_handle(void)
@@ -661,3 +663,73 @@ static int sx1262_auto_register(void)
 }
 
 SYS_INIT(sx1262_auto_register, APPLICATION, CONFIG_APPLICATION_INIT_PRIORITY);
+
+#if defined(CONFIG_AKIRA_SX1262_ENTROPY)
+#include <zephyr/drivers/entropy.h>
+
+#define REG_RNG_BASE   0x0819  /* RandomNumberGen[0..3], §12.1 */
+/* Not in the datasheet; Semtech's reference driver turns these off so the
+ * RNG samples receiver noise rather than any incoming signal. */
+#define REG_ANA_LNA    0x08E2
+#define REG_ANA_MIXER  0x08E5
+
+static int sx_entropy_get(const struct device *dev, uint8_t *buf, uint16_t len)
+{
+	ARG_UNUSED(dev);
+	if (k_is_pre_kernel()) {
+		return -EAGAIN; /* xoshiro's PRE_KERNEL seed attempt; it retries later */
+	}
+	k_mutex_lock(&sx1262_handle.lock, K_FOREVER);
+
+	/* Keys may be generated before the mesh brings the radio up. */
+	int ret = sx.initialized ? sx_wake() : sx1262_init();
+	bool was_rx = sx.rx_armed;
+	uint8_t lna = 0, mix = 0, t[3];
+	uint32_t prev = 0;
+
+	sys_put_be24(SX1262_RX_CONTINUOUS, t);
+	if (!ret) ret = sx_standby(STDBY_RC);
+	if (!ret) ret = sx_read_reg(REG_ANA_LNA, &lna);
+	if (!ret) ret = sx_read_reg(REG_ANA_MIXER, &mix);
+	bool saved = !ret;
+
+	if (!ret) ret = sx_write_reg(REG_ANA_LNA, lna & ~BIT(0));
+	if (!ret) ret = sx_write_reg(REG_ANA_MIXER, mix & ~BIT(7));
+	if (!ret) ret = sx_cmd(CMD_SET_RX, t, 3);
+
+	const uint8_t hdr[4] = { CMD_READ_REGISTER, REG_RNG_BASE >> 8, REG_RNG_BASE & 0xFF, 0 };
+
+	while (!ret && len) {
+		uint32_t w;
+		size_t n = MIN(len, sizeof(w));
+
+		ret = sx_xfer(hdr, sizeof(hdr), (uint8_t *)&w, sizeof(w), true);
+		/* Stuck-output check: a repeated or all-0/1 word means no noise. */
+		if (!ret && (w == prev || w == 0 || w == UINT32_MAX)) {
+			ret = -EIO;
+		}
+		memcpy(buf, &w, n);
+		buf += n;
+		len -= n;
+		prev = w;
+	}
+
+	sx_standby(STDBY_RC);
+	if (saved) {
+		sx_write_reg(REG_ANA_LNA, lna);
+		sx_write_reg(REG_ANA_MIXER, mix);
+	}
+	if (was_rx) {
+		sx_arm_rx();
+	}
+	k_mutex_unlock(&sx1262_handle.lock);
+	return ret;
+}
+
+static DEVICE_API(entropy, sx_entropy_api) = {
+	.get_entropy = sx_entropy_get,
+};
+
+DEVICE_DT_DEFINE(SX_NODE, NULL, NULL, NULL, NULL, POST_KERNEL,
+		 CONFIG_ENTROPY_INIT_PRIORITY, &sx_entropy_api);
+#endif
