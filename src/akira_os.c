@@ -13,11 +13,15 @@
 #include <akira_hooks.h>
 #include <zephyr/logging/log.h>
 #include <drivers/platform_hal.h>
+#ifdef CONFIG_DISPLAY
 #include <api/akira_display_api.h>
+#endif
+#ifdef CONFIG_AKIRA_WASM_RUNTIME
 #include <runtime/akira_runtime.h>
 #include <runtime/app_loader/app_loader.h>
 #include <runtime/security/sandbox.h>
 #include <runtime/runtime_cache.h>
+#endif
 #ifdef CONFIG_FILE_SYSTEM
 #include <storage/fs_manager.h>
 #endif
@@ -224,6 +228,7 @@ int akira_start(void)
     struct akira_hook_event boot_evt = { .type = AKIRA_HOOK_BOOT_PRE_RUNTIME };
     akira_hooks_emit(&boot_evt);
 
+#ifdef CONFIG_AKIRA_WASM_RUNTIME
     /* Initialize runtime */
     if (akira_runtime_init() < 0)
     {
@@ -283,6 +288,7 @@ int akira_start(void)
         LOG_WRN("Selftest install failed: %d", sid);
     }
 #endif
+#endif /* CONFIG_AKIRA_WASM_RUNTIME */
 
     LOG_INF("AkiraOS init complete");
     boot_evt.type = AKIRA_HOOK_BOOT_READY;

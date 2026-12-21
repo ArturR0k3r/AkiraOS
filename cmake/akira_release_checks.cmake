@@ -42,7 +42,7 @@ if(CONFIG_AKIRA_ALLOW_UNSIGNED_APPS)
   list(APPEND _akira_findings
     "CONFIG_AKIRA_ALLOW_UNSIGNED_APPS=y - unsigned WASM apps are loaded")
 endif()
-if(NOT CONFIG_AKIRA_APP_SIGNING)
+if(CONFIG_AKIRA_WASM_RUNTIME AND NOT CONFIG_AKIRA_APP_SIGNING)
   list(APPEND _akira_findings
     "CONFIG_AKIRA_APP_SIGNING is not set - WASM app signatures are not verified")
 endif()

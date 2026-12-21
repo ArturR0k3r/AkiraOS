@@ -5,7 +5,9 @@
 
 #include "akira_api.h"
 #include "akira_rf_api.h"
+#ifdef CONFIG_AKIRA_WASM_RUNTIME
 #include "akira_wasm_mem.h"
+#endif
 #include <runtime/security.h>
 #include <zephyr/logging/log.h>
 #include "connectivity/radio_interface.h"

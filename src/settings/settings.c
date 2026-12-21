@@ -2310,6 +2310,7 @@ int akira_settings_delete_async(const char *key, settings_wq_callback_t callback
 /* Shell Functions                                                           */
 /*===========================================================================*/
 
+#ifdef CONFIG_SHELL
 static int cmd_settings_get(const struct shell *sh, size_t argc, char **argv)
 {
     if (argc < 2)
@@ -2657,6 +2658,7 @@ SHELL_STATIC_SUBCMD_SET_CREATE(settings_cmds,
                                SHELL_SUBCMD_SET_END);
 
 SHELL_CMD_REGISTER(settings, &settings_cmds, "Akira persistent settings management", NULL);
+#endif /* CONFIG_SHELL */
 
 #ifdef CONFIG_AKIRA_SETTINGS
 SYS_INIT(akira_settings_init, APPLICATION, CONFIG_AKIRA_SETTINGS_INIT_PRIORITY);

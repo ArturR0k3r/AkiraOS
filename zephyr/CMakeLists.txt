@@ -265,9 +265,16 @@ zephyr_library_sources(
     ${AKIRA_OS_DIR}/src/drivers/platform_hal.c
     ${AKIRA_OS_DIR}/src/drivers/psram.c
     ${AKIRA_OS_DIR}/src/drivers/driver_registry.c
-    ${AKIRA_OS_DIR}/src/shell/akira_shell.c
-    ${AKIRA_OS_DIR}/src/settings/settings.c
+    ${AKIRA_OS_DIR}/src/runtime/akira_hooks.c
 )
+
+if(CONFIG_SHELL)
+    zephyr_library_sources(${AKIRA_OS_DIR}/src/shell/akira_shell.c)
+endif()
+
+if(CONFIG_AKIRA_SETTINGS)
+    zephyr_library_sources(${AKIRA_OS_DIR}/src/settings/settings.c)
+endif()
 
 # Display shell commands (only if display is available)
 if(CONFIG_DISPLAY)
@@ -285,16 +292,20 @@ endif()
 
 # Security Layer
 # Capability, signing, sandbox, and runtime cache implementations
-zephyr_library_sources(
-    ${AKIRA_OS_DIR}/src/runtime/security/app_signing_v2.c
-    ${AKIRA_OS_DIR}/src/runtime/security/sandbox.c
-    ${AKIRA_OS_DIR}/src/runtime/runtime_cache.c
-)
+if(CONFIG_AKIRA_WASM_RUNTIME)
+    zephyr_library_sources(
+        ${AKIRA_OS_DIR}/src/runtime/security/app_signing_v2.c
+        ${AKIRA_OS_DIR}/src/runtime/security/sandbox.c
+        ${AKIRA_OS_DIR}/src/runtime/runtime_cache.c
+    )
+endif()
 
 # Power Management
-zephyr_library_sources(
-    ${AKIRA_OS_DIR}/src/drivers/power/power_manager.c
-)
+if(CONFIG_AKIRA_POWER_MANAGER)
+    zephyr_library_sources(
+        ${AKIRA_OS_DIR}/src/drivers/power/power_manager.c
+    )
+endif()
 
 # IPC Layer (now implemented internally in the runtime; no external sources)
 # message_bus and shared_memory are provided by src/runtime and registered at runtime init.
@@ -323,10 +334,12 @@ zephyr_library_sources(
 # We intentionally do NOT create per-module CMakeLists; keep a single list here
 # per the architecture and to avoid scattered cmake files.
 
+# The WASM app layer (runtime, loader, app manager, app API wrappers) is only
+# built with the WASM runtime.
+if(CONFIG_AKIRA_WASM_RUNTIME)
 zephyr_library_sources(
     ${AKIRA_OS_DIR}/src/runtime/akira_runtime.c
     ${AKIRA_OS_DIR}/src/runtime/app_resources.c
-    ${AKIRA_OS_DIR}/src/runtime/akira_hooks.c
     ${AKIRA_OS_DIR}/src/runtime/security/akira_admission.c
     ${AKIRA_OS_DIR}/src/runtime/security/akira_net_policy.c
     ${AKIRA_OS_DIR}/src/runtime/akira_abi_check.c
@@ -343,6 +356,7 @@ zephyr_library_sources(
     ${AKIRA_OS_DIR}/src/api/akira_memory_api.c
     ${AKIRA_OS_DIR}/src/api/akira_common_api.c
 )
+endif()
 
 # Display API is only built if display support is enabled
 if(CONFIG_DISPLAY)
@@ -358,13 +372,13 @@ if(CONFIG_AKIRA_WASM_RUNTIME)
     )
 endif()
 
-if(CONFIG_GPIO)
+if(CONFIG_AKIRA_WASM_API AND CONFIG_GPIO)
     zephyr_library_sources(
         ${AKIRA_OS_DIR}/src/api/akira_gpio_api.c
     )
 endif()
 
-if(CONFIG_AKIRA_MODULE_RF)
+if(CONFIG_AKIRA_MODULE_RF AND (CONFIG_AKIRA_WASM_API OR CONFIG_AKIRA_RF_RX_DAEMON))
         zephyr_library_sources(${AKIRA_OS_DIR}/src/api/akira_rf_api.c)
 endif()
 
@@ -862,7 +876,9 @@ endif()
 # (No external akira_native_api.c is built.)
 
 # Filesystem Manager (MUST be before App Manager)
-zephyr_library_sources(${AKIRA_OS_DIR}/src/storage/fs_manager.c)
+if(CONFIG_FILE_SYSTEM)
+    zephyr_library_sources(${AKIRA_OS_DIR}/src/storage/fs_manager.c)
+endif()
 
 # SD card hardware init (disk probe + FATFS mount at /SD:)
 if(CONFIG_AKIRA_SD_CARD)
