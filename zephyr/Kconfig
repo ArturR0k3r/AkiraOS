@@ -3184,6 +3184,33 @@ config AKIRA_SETTINGS_MAX_KEY_LEN
       Maximum length of a single value in bytes.
       This affects memory allocation for temporary buffers.
 
+config AKIRA_SETTINGS_NVS_SECTOR_SIZE
+    int "NVS sector size (bytes)"
+    depends on AKIRA_SETTINGS
+    default 4096
+    help
+      NVS sector size. Must be a multiple of the flash erase page size.
+
+config AKIRA_SETTINGS_NVS_SECTOR_COUNT
+    int "NVS sector count"
+    depends on AKIRA_SETTINGS
+    range 2 65535
+    default 8 if $(dt_nodelabel_reg_size_int,akira_settings_nvs_partition) >= 32768
+    default $(div,$(dt_nodelabel_reg_size_int,akira_settings_nvs_partition),4096)
+    help
+      Number of NVS sectors in akira_settings_nvs_partition. Defaults to
+      as many 4 KB sectors as the partition holds, at most 8. Sector size
+      times count must fit in the partition (checked at build time).
+
+config HEAP_MEM_POOL_ADD_SIZE_AKIRA_SETTINGS
+    int "System heap needed by settings (bytes)"
+    depends on AKIRA_SETTINGS
+    default 2048
+    help
+      Settings allocates from the system heap: NVS compaction needs
+      MAX_KEYS * (MAX_KEY_LEN + MAX_VALUE_LEN + 1) bytes, encryption needs
+      about twice MAX_VALUE_LEN. Raise this for many or long keys.
+
 choice AKIRA_SETTINGS_STORAGE_TYPE
     prompt "Default storage type"
     default AKIRA_SETTINGS_STORAGE_TYPE_FLASH

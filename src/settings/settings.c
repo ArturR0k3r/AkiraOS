@@ -522,8 +522,11 @@ static int init_flash(void)
 
     storage.nvs.flash_device = flash_dev;
     storage.nvs.offset = FIXED_PARTITION_OFFSET(akira_settings_nvs_partition);
-    storage.nvs.sector_size = 4096;
-    storage.nvs.sector_count = 8;
+    BUILD_ASSERT(CONFIG_AKIRA_SETTINGS_NVS_SECTOR_SIZE * CONFIG_AKIRA_SETTINGS_NVS_SECTOR_COUNT <=
+                     FIXED_PARTITION_SIZE(akira_settings_nvs_partition),
+                 "settings NVS sectors exceed akira_settings_nvs_partition");
+    storage.nvs.sector_size = CONFIG_AKIRA_SETTINGS_NVS_SECTOR_SIZE;
+    storage.nvs.sector_count = CONFIG_AKIRA_SETTINGS_NVS_SECTOR_COUNT;
 
     int ret = nvs_mount(&storage.nvs);
     if (ret)
