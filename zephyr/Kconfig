@@ -420,6 +420,48 @@ config AKIRA_CC1121
       Enable TI CC1121RHB high-performance Sub-GHz transceiver driver.
       Covers 315/433/868/915 MHz bands, narrowband FSK/OOK.
 
+config AKIRA_SX1262
+    bool "Enable SX1262 LoRa driver"
+    default n
+    depends on SPI && GPIO && AKIRA_RADIO_MANAGER
+    depends on DT_HAS_SEMTECH_SX1262_ENABLED && !LORA_SX126X
+    help
+      Enable the native Semtech SX1262 LoRa driver (radio_manager backend).
+      Binds to the semtech,sx1262 devicetree node; Zephyr's own LoRa driver
+      must be off (CONFIG_LORA=n).
+
+if AKIRA_SX1262
+
+config AKIRA_SX1262_FREQUENCY_HZ
+    int "SX1262 carrier frequency (Hz)"
+    default 868100000
+
+config AKIRA_SX1262_SPREADING_FACTOR
+    int "SX1262 LoRa spreading factor"
+    range 5 12
+    default 7
+
+config AKIRA_SX1262_BANDWIDTH_KHZ
+    int "SX1262 LoRa bandwidth (125, 250 or 500 kHz)"
+    default 125
+
+config AKIRA_SX1262_CODING_RATE
+    int "SX1262 LoRa coding rate denominator (4/x)"
+    range 5 8
+    default 5
+
+config AKIRA_SX1262_TX_POWER_DBM
+    int "SX1262 TX power (dBm)"
+    range -9 22
+    default 14
+
+config AKIRA_SX1262_PREAMBLE_LEN
+    int "SX1262 LoRa preamble length (symbols)"
+    range 6 65535
+    default 8
+
+endif # AKIRA_SX1262
+
 config AKIRA_RF_RX_DAEMON
     bool "Enable RF RX background daemon"
     default y

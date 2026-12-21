@@ -586,6 +586,10 @@ if(CONFIG_AKIRA_MODULE_RF)
     if(CONFIG_AKIRA_NRF24L01)
         zephyr_library_sources(${AKIRA_OS_DIR}/src/drivers/rf/nrf24l01.c)
     endif()
+
+    if(CONFIG_AKIRA_SX1262)
+        zephyr_library_sources(${AKIRA_OS_DIR}/src/drivers/rf/sx1262.c)
+    endif()
 endif()
 
 if(CONFIG_AKIRA_INA219)
