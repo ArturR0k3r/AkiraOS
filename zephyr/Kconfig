@@ -3195,16 +3195,6 @@ config AKIRA_SETTINGS_STORAGE_TYPE_FLASH
     help
       Store settings in internal flash memory using NVS.
 
-config AKIRA_SETTINGS_STORAGE_TYPE_SD
-    bool "SD Card"
-    help
-      Store settings on SD card (if available).
-
-config AKIRA_SETTINGS_STORAGE_TYPE_AUTO
-    bool "Auto (Flash)"
-    help
-      Automatically select storage: prefer Flash, fallback to SD.
-
 endchoice
 
 config AKIRA_SETTINGS_ENCRYPTION

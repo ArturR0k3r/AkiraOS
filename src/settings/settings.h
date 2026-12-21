@@ -27,9 +27,6 @@ extern "C" {
 #define MAX_KEY_LEN CONFIG_AKIRA_SETTINGS_MAX_KEY_LEN
 #define MAX_VALUE_LEN CONFIG_AKIRA_SETTINGS_MAX_VALUE_LEN
 
-#define MAX_NAMESPACE_LEN 48
-#define MAX_FILEPATH_LEN 96
-
 #define MINIMUM_ENCRYPTED_LEN 32
 
 /* Helper macro to convert hex string to byte array */
@@ -50,9 +47,7 @@ typedef struct {
 } settings_iterator_t;
 
 typedef enum{
-    AKIRA_SETTINGS_STORAGE_FLASH = 0,
-    AKIRA_SETTINGS_STORAGE_SD,
-    AKIRA_SETTINGS_STORAGE_AUTO
+    AKIRA_SETTINGS_STORAGE_FLASH = 0
 } settings_storage_type_t;
 
 typedef enum {
