@@ -583,6 +583,10 @@ if(CONFIG_AKIRA_MODULE_RF)
         zephyr_library_sources(${AKIRA_OS_DIR}/src/drivers/rf/lr2021.c)
     endif()
 
+    if(CONFIG_AKIRA_LR2021 OR CONFIG_AKIRA_CC1121)
+        zephyr_library_sources(${AKIRA_OS_DIR}/src/drivers/rf/rf_shared_reset.c)
+    endif()
+
     if(CONFIG_AKIRA_NRF24L01)
         zephyr_library_sources(${AKIRA_OS_DIR}/src/drivers/rf/nrf24l01.c)
     endif()
@@ -802,13 +806,13 @@ if(CONFIG_AKIRA_RADIO_MANAGER)
         ${AKIRA_OS_DIR}/src/connectivity/radio/radio_manager.c
     )
 
-    # WiFi radio backend
-    if(CONFIG_WIFI)
+    # WiFi radio backend (AkiraMesh over Wi-Fi SoftAP)
+    if(CONFIG_AKIRA_RADIO_WIFI_MESH)
         zephyr_library_sources(${AKIRA_OS_DIR}/src/connectivity/radio/radio_wifi.c)
     endif()
 
     # BLE radio backend
-    if(CONFIG_BT)
+    if(CONFIG_BT AND CONFIG_BT_OBSERVER AND CONFIG_BT_EXT_ADV)
         zephyr_library_sources(${AKIRA_OS_DIR}/src/connectivity/radio/radio_ble.c)
     endif()
 
@@ -867,6 +871,11 @@ if(CONFIG_AKIRA_MESH)
         ${AKIRA_OS_DIR}/src/connectivity/mesh/mesh_routing.c
         ${AKIRA_OS_DIR}/src/connectivity/mesh/mesh_crypto.c
         ${AKIRA_OS_DIR}/src/connectivity/mesh/mesh_session.c
+        ${AKIRA_OS_DIR}/src/connectivity/mesh/mesh_mac.c
+        ${AKIRA_OS_DIR}/src/connectivity/mesh/mesh_router.c
+        ${AKIRA_OS_DIR}/src/connectivity/mesh/routers/mesh_aodv.c
+        ${AKIRA_OS_DIR}/src/connectivity/mesh/mesh_transport.c
+        ${AKIRA_OS_DIR}/src/connectivity/mesh/mesh_app_dist.c
     )
 endif()
 

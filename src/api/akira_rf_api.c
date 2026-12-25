@@ -161,6 +161,18 @@ int akira_rf_deinit(void)
     return 0;
 }
 
+void akira_rf_note_chip_deinit(const radio_handle_t *handle)
+{
+    k_mutex_lock(&s_chip_lock, K_FOREVER);
+    for (int chip = 0; chip < AKIRA_RF_CHIP_MAX; chip++) {
+        if (chip != AKIRA_RF_CHIP_NONE &&
+            map_chip_to_handle((akira_rf_chip_t)chip) == handle) {
+            s_inited[chip] = false;
+        }
+    }
+    k_mutex_unlock(&s_chip_lock);
+}
+
 int akira_rf_select(akira_rf_chip_t chip)
 {
     LOG_INF("RF select: chip=%d", chip);

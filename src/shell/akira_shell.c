@@ -84,6 +84,10 @@
 #endif
 #if defined(CONFIG_AKIRA_MESH)
 #include "connectivity/akira_mesh.h"
+#include "lib/mem_helper.h"
+#if defined(CONFIG_AKIRA_PSRAM)
+#include <zephyr/multi_heap/shared_multi_heap.h>
+#endif
 #include "api/akira_rf_api.h"
 #endif
 
@@ -2344,6 +2348,13 @@ static int cmd_mesh_info(const struct shell *sh, size_t argc, char **argv)
                stats.messages_sent, stats.messages_received, stats.messages_forwarded);
     shell_print(sh, "Active routes: %u", stats.routes_active);
     shell_print(sh, "Apps distributed: %u", stats.apps_distributed);
+
+    akira_mesh_app_rx_status_t rx;
+    if (akira_mesh_get_app_rx_status(&rx) == 0 && rx.active) {
+        shell_print(sh, "App RX: '%s' %u/%u chunks (%u bytes), last activity %u ms ago",
+                    rx.app_name, rx.received_count, rx.chunk_count,
+                    rx.total_len, rx.age_ms);
+    }
     return 0;
 }
 
@@ -2382,25 +2393,66 @@ static void mesh_shell_rx_cb(const uint8_t *src_id, const uint8_t *data,
            src_id[AKIRA_MESH_NODE_ID_LEN - 1], len, (int)len, data);
 }
 
+/* Parse up to 2*AKIRA_MESH_NODE_ID_LEN hex digits into a node id, left-padded
+ * with zeros, so "1", "01" and "0000000000000001" all mean the same node. Stops
+ * at the first non-hex character. */
+static void parse_node_id(const char *hex, uint8_t id[AKIRA_MESH_NODE_ID_LEN])
+{
+    char padded[2 * AKIRA_MESH_NODE_ID_LEN + 1];
+    size_t len = strnlen(hex, sizeof(padded));
+    if (len > 2 * AKIRA_MESH_NODE_ID_LEN) {
+        len = 2 * AKIRA_MESH_NODE_ID_LEN;
+    }
+    memset(padded, '0', sizeof(padded) - 1);
+    memcpy(&padded[2 * AKIRA_MESH_NODE_ID_LEN - len], hex, len);
+    padded[2 * AKIRA_MESH_NODE_ID_LEN] = '\0';
+
+    for (size_t i = 0; i < AKIRA_MESH_NODE_ID_LEN; i++) {
+        char byte[3] = {padded[2 * i], padded[2 * i + 1], '\0'};
+        id[i] = (uint8_t)strtoul(byte, NULL, 16);
+    }
+}
+
 static int cmd_mesh_init(const struct shell *sh, size_t argc, char **argv)
 {
     if (argc < 2) {
-        shell_error(sh, "Usage: mesh init <node_id_hex>  (e.g. mesh init 01)");
+        shell_error(sh, "Usage: mesh init <node_id_hex> [ble|sub|lora|wifi] [gw]  (e.g. mesh init 01 wifi gw)");
         return -EINVAL;
     }
 
     uint8_t id = (uint8_t)strtoul(argv[1], NULL, 16);
+    akira_mesh_transport_t transport = AKIRA_MESH_TRANSPORT_SUBGHZ;
+    const char *transport_name = "sub";
+
+    if (argc >= 3) {
+        if (strcmp(argv[2], "ble") == 0) {
+            transport = AKIRA_MESH_TRANSPORT_BLE;
+            transport_name = "ble";
+        } else if (strcmp(argv[2], "sub") == 0) {
+            transport = AKIRA_MESH_TRANSPORT_SUBGHZ;
+            transport_name = "sub";
+        } else if (strcmp(argv[2], "lora") == 0) {
+            transport = AKIRA_MESH_TRANSPORT_LORA;
+            transport_name = "lora";
+        } else if (strcmp(argv[2], "wifi") == 0) {
+            transport = AKIRA_MESH_TRANSPORT_WIFI;
+            transport_name = "wifi";
+        } else {
+            shell_error(sh, "Unknown transport '%s' (want ble|sub|lora|wifi)", argv[2]);
+            return -EINVAL;
+        }
+    }
+
+    bool is_gateway = (argc >= 4) && (strcmp(argv[3], "gw") == 0);
 
     akira_mesh_config_t cfg = {0};
     cfg.node_id[AKIRA_MESH_NODE_ID_LEN - 1] = id;
     snprintf(cfg.node_name, sizeof(cfg.node_name), "akira-%02x", id);
-    cfg.role = AKIRA_MESH_ROLE_NODE;
-    cfg.transport_caps = RADIO_CAP_TX | RADIO_CAP_RX |
-                         RADIO_CAP_BAND_SUBGHZ;
+    cfg.role = is_gateway ? AKIRA_MESH_ROLE_GATEWAY : AKIRA_MESH_ROLE_NODE;
+    cfg.transport = transport;
     cfg.max_hops = AKIRA_MESH_MAX_HOPS;
     cfg.beacon_interval_ms = 5000;
 
-    /* Release RF API ownership so mesh can acquire the LR2021. */
     akira_rf_deinit();
 
     int ret = akira_mesh_init(&cfg);
@@ -2410,7 +2462,7 @@ static int cmd_mesh_init(const struct shell *sh, size_t argc, char **argv)
     }
 
     akira_mesh_register_rx_callback(mesh_shell_rx_cb, NULL);
-    shell_print(sh, "mesh init: node %02x (%s), transport=SUBGHZ", id, cfg.node_name);
+    shell_print(sh, "mesh init: node %02x (%s), transport=%s", id, cfg.node_name, transport_name);
     return 0;
 }
 
@@ -2422,17 +2474,219 @@ static int cmd_mesh_send(const struct shell *sh, size_t argc, char **argv)
     }
 
     uint8_t dest[AKIRA_MESH_NODE_ID_LEN] = {0};
-    dest[AKIRA_MESH_NODE_ID_LEN - 1] = (uint8_t)strtoul(argv[1], NULL, 16);
+    parse_node_id(argv[1], dest);
 
     const char *text = argv[2];
+    int64_t t0 = k_uptime_get();
     int ret = akira_mesh_send(dest, (const uint8_t *)text, strlen(text));
+    int64_t ms = k_uptime_get() - t0;
     if (ret) {
-        shell_error(sh, "mesh send failed: %d", ret);
+        shell_error(sh, "mesh send failed: %d (%lld ms)", ret, ms);
         return ret;
     }
 
-    shell_print(sh, "sent %zu bytes to %02x", strlen(text),
-                dest[AKIRA_MESH_NODE_ID_LEN - 1]);
+    shell_print(sh, "sent %zu bytes to %02x in %lld ms", strlen(text),
+                dest[AKIRA_MESH_NODE_ID_LEN - 1], ms);
+    return 0;
+}
+
+static int cmd_mesh_sendu(const struct shell *sh, size_t argc, char **argv)
+{
+    if (argc < 3) {
+        shell_error(sh, "Usage: mesh sendu <dest_id_hex> <text>");
+        return -EINVAL;
+    }
+
+    uint8_t dest[AKIRA_MESH_NODE_ID_LEN] = {0};
+    parse_node_id(argv[1], dest);
+
+    const char *text = argv[2];
+    int64_t t0 = k_uptime_get();
+    int ret = akira_mesh_send_unreliable(dest, (const uint8_t *)text, strlen(text));
+    int64_t ms = k_uptime_get() - t0;
+    if (ret) {
+        shell_error(sh, "mesh sendu failed: %d (%lld ms)", ret, ms);
+        return ret;
+    }
+
+    shell_print(sh, "sent %zu bytes to %02x in %lld ms (unreliable)", strlen(text),
+                dest[AKIRA_MESH_NODE_ID_LEN - 1], ms);
+    return 0;
+}
+
+/* Sustained fire-and-forget throughput: back-to-back akira_mesh_send_unreliable()
+ * calls, no per-frame wait — this is the actual code path a continuous
+ * PCM-style stream would use, unlike sendstream's ARQ+pacing. */
+static int cmd_mesh_sendu_burst(const struct shell *sh, size_t argc, char **argv)
+{
+    if (argc < 4) {
+        shell_error(sh, "Usage: mesh sendu_burst <dest_id_hex> <count> <size_bytes>");
+        return -EINVAL;
+    }
+
+    uint8_t dest[AKIRA_MESH_NODE_ID_LEN] = {0};
+    parse_node_id(argv[1], dest);
+    uint32_t count = (uint32_t)strtoul(argv[2], NULL, 10);
+    size_t size = (size_t)strtoul(argv[3], NULL, 10);
+
+    static uint8_t AKIRA_BULK_BSS burst_buf[256];
+    if (count == 0 || size == 0 || size > sizeof(burst_buf)) {
+        shell_error(sh, "count must be >0, size must be 1..%zu", sizeof(burst_buf));
+        return -EINVAL;
+    }
+    for (size_t i = 0; i < size; i++) {
+        burst_buf[i] = (uint8_t)i;
+    }
+
+    uint32_t sent = 0, failed = 0;
+    int64_t t0 = k_uptime_get();
+    for (uint32_t i = 0; i < count; i++) {
+        int ret = akira_mesh_send_unreliable(dest, burst_buf, size);
+        if (ret) {
+            failed++;
+        } else {
+            sent++;
+        }
+    }
+    int64_t ms = k_uptime_get() - t0;
+
+    uint64_t bytes = (uint64_t)sent * size;
+    uint32_t kbps = (ms > 0) ? (uint32_t)((bytes * 8) / (uint64_t)ms) : 0;
+    shell_print(sh, "sendu_burst: %u/%u sent (%u failed), %llu bytes in %lld ms (%u kbit/s)",
+                sent, count, failed, bytes, ms, kbps);
+    return 0;
+}
+
+static int cmd_mesh_linkdrop(const struct shell *sh, size_t argc, char **argv)
+{
+    if (argc < 2) {
+        shell_error(sh, "Usage: mesh linkdrop <peer_id_hex>  (test-only: simulate peer out of range)");
+        return -EINVAL;
+    }
+    uint8_t peer[AKIRA_MESH_NODE_ID_LEN] = {0};
+    parse_node_id(argv[1], peer);
+    int ret = akira_mesh_debug_link_drop(peer);
+    if (ret) {
+        shell_error(sh, "mesh linkdrop failed: %d", ret);
+        return ret;
+    }
+    shell_print(sh, "dropping all frames from %02x", peer[AKIRA_MESH_NODE_ID_LEN - 1]);
+    return 0;
+}
+
+static int cmd_mesh_linkrestore(const struct shell *sh, size_t argc, char **argv)
+{
+    if (argc < 2) {
+        shell_error(sh, "Usage: mesh linkrestore <peer_id_hex>");
+        return -EINVAL;
+    }
+    uint8_t peer[AKIRA_MESH_NODE_ID_LEN] = {0};
+    parse_node_id(argv[1], peer);
+    int ret = akira_mesh_debug_link_restore(peer);
+    if (ret) {
+        shell_error(sh, "mesh linkrestore failed: %d", ret);
+        return ret;
+    }
+    shell_print(sh, "restored link to %02x", peer[AKIRA_MESH_NODE_ID_LEN - 1]);
+    return 0;
+}
+
+static int cmd_mesh_power(const struct shell *sh, size_t argc, char **argv)
+{
+    if (argc < 2) {
+        shell_error(sh, "Usage: mesh power <dbm>");
+        return -EINVAL;
+    }
+    int8_t dbm = (int8_t)atoi(argv[1]);
+    int ret = akira_mesh_set_tx_power(dbm);
+    if (ret) {
+        shell_error(sh, "mesh power failed: %d", ret);
+        return ret;
+    }
+    shell_print(sh, "TX power set to %d dBm", dbm);
+    return 0;
+}
+
+static int cmd_mesh_app(const struct shell *sh, size_t argc, char **argv)
+{
+    if (argc < 3) {
+        shell_error(sh, "Usage: mesh app <dest_id_hex> <name>  (name must be installed locally)");
+        return -EINVAL;
+    }
+
+    uint8_t dest[AKIRA_MESH_NODE_ID_LEN] = {0};
+    parse_node_id(argv[1], dest);
+    const char *name = argv[2];
+
+    /* Borrowed from the PSRAM heap for the command only: a static buffer of
+     * the maximum app size would pin 2 MB of the PSRAM window (which the
+     * flash code/rodata copies share) for a debug command.  PSRAM only —
+     * never fall back to internal DRAM for a buffer this size. */
+    const size_t cap = (size_t)CONFIG_AKIRA_APP_MAX_SIZE_KB * 1024;
+#if defined(CONFIG_AKIRA_PSRAM)
+    uint8_t *app_buf = shared_multi_heap_alloc(SMH_REG_ATTR_EXTERNAL, cap);
+#else
+    uint8_t *app_buf = NULL;
+#endif
+    if (!app_buf) {
+        shell_error(sh, "no PSRAM for a %u KB app buffer", (unsigned)(cap / 1024));
+        return -ENOMEM;
+    }
+    int len = app_manager_read_binary(name, app_buf, cap);
+    if (len < 0) {
+        shell_error(sh, "app '%s' not found/installed locally: %d", name, len);
+#if defined(CONFIG_AKIRA_PSRAM)
+        shared_multi_heap_free(app_buf);
+#endif
+        return len;
+    }
+
+    int64_t t0 = k_uptime_get();
+    int ret = akira_mesh_distribute_app(dest, name, app_buf, (size_t)len);
+    int64_t ms = k_uptime_get() - t0;
+#if defined(CONFIG_AKIRA_PSRAM)
+    shared_multi_heap_free(app_buf);
+#endif
+    if (ret) {
+        shell_error(sh, "mesh app distribute failed: %d (%lld ms)", ret, ms);
+        return ret;
+    }
+
+    shell_print(sh, "distributed '%s' (%d bytes) to %02x in %lld ms",
+                name, len, dest[AKIRA_MESH_NODE_ID_LEN - 1], ms);
+    return 0;
+}
+
+static int cmd_mesh_sendstream(const struct shell *sh, size_t argc, char **argv)
+{
+    if (argc < 3) {
+        shell_error(sh, "Usage: mesh sendstream <dest_id_hex> <size_bytes>");
+        return -EINVAL;
+    }
+
+    uint8_t dest[AKIRA_MESH_NODE_ID_LEN] = {0};
+    parse_node_id(argv[1], dest);
+    size_t size = (size_t)strtoul(argv[2], NULL, 10);
+
+    static uint8_t AKIRA_BULK_BSS stream_buf[4096];
+    if (size == 0 || size > sizeof(stream_buf)) {
+        shell_error(sh, "size must be 1..%zu", sizeof(stream_buf));
+        return -EINVAL;
+    }
+    for (size_t i = 0; i < size; i++) {
+        stream_buf[i] = (uint8_t)i;
+    }
+
+    int64_t t0 = k_uptime_get();
+    int ret = akira_mesh_send_stream(dest, stream_buf, size);
+    int64_t ms = k_uptime_get() - t0;
+    if (ret) {
+        shell_error(sh, "mesh sendstream failed: %d (%lld ms)", ret, ms);
+        return ret;
+    }
+
+    shell_print(sh, "streamed %zu bytes to %02x in %lld ms",
+                size, dest[AKIRA_MESH_NODE_ID_LEN - 1], ms);
     return 0;
 }
 
@@ -2467,8 +2721,15 @@ static int cmd_mesh_stop(const struct shell *sh, size_t argc, char **argv)
 }
 
 SHELL_STATIC_SUBCMD_SET_CREATE(mesh_cmds,
-    SHELL_CMD_ARG(init, NULL, "Init mesh: <node_id_hex>", cmd_mesh_init, 2, 0),
+    SHELL_CMD_ARG(init, NULL, "Init mesh: <node_id_hex> [ble|sub|lora|wifi] [gw]", cmd_mesh_init, 2, 2),
     SHELL_CMD_ARG(send, NULL, "Send: <dest_id_hex> <text>", cmd_mesh_send, 3, 0),
+    SHELL_CMD_ARG(sendu, NULL, "Fire-and-forget send: <dest_id_hex> <text>", cmd_mesh_sendu, 3, 0),
+    SHELL_CMD_ARG(sendu_burst, NULL, "Fire-and-forget throughput test: <dest_id_hex> <count> <size_bytes>", cmd_mesh_sendu_burst, 4, 0),
+    SHELL_CMD_ARG(sendstream, NULL, "Stream send: <dest_id_hex> <size_bytes>", cmd_mesh_sendstream, 3, 0),
+    SHELL_CMD_ARG(app, NULL, "Distribute installed app: <dest_id_hex> <name>", cmd_mesh_app, 3, 0),
+    SHELL_CMD_ARG(linkdrop, NULL, "Test-only: simulate peer out of range: <peer_id_hex>", cmd_mesh_linkdrop, 2, 0),
+    SHELL_CMD_ARG(linkrestore, NULL, "Undo linkdrop: <peer_id_hex>", cmd_mesh_linkrestore, 2, 0),
+    SHELL_CMD_ARG(power, NULL, "Set mesh radio TX power: <dbm>", cmd_mesh_power, 2, 0),
     SHELL_CMD(info, NULL, "Show mesh statistics", cmd_mesh_info),
     SHELL_CMD(nodes, NULL, "List discovered nodes", cmd_mesh_nodes),
     SHELL_CMD(start, NULL, "Start mesh networking", cmd_mesh_start),

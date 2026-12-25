@@ -10,6 +10,10 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Added
+- `feat(mesh)`: AkiraMesh ported from the console firmware: separate MAC (CSMA), router (AODV),
+  transport and app-distribution layers, LoRa (LR2021, SX1262 fallback) and Wi-Fi transports,
+  optional RREQ/RREP signing, and DATA frames whose header is covered by the MAC (protocol
+  version 2, not compatible with version 1 nodes). Design: `docs/architecture/mesh-networking.md`.
 - `feat(runtime)`: An app's manifest `"stack_kb"` now sets its thread stack. AOT apps keep
   their call frames on that stack, and deep engines (a Build-engine game) need more than the
   8 KB default. A larger request gets its own internal-SRAM stack while the app runs, first

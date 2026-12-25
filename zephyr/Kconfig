@@ -869,6 +869,61 @@ config AKIRA_RADIO_MAX_RADIOS
       Size of the radio registry. Must be >= total number of drivers
       that call radio_manager_register() at boot.
 
+if WIFI
+
+config AKIRA_RADIO_WIFI_MESH
+    bool "AkiraMesh Wi-Fi (SoftAP) transport"
+    default y
+    select NET_DHCPV4_SERVER
+    help
+      radio_wifi.c: AkiraMesh over Wi-Fi, with a SoftAP gateway node.  Its
+      UDP send/recv needs Zephyr's DHCPv4 server for the SoftAP side (~4.7 KB
+      of internal DRAM).  Mesh still runs over BLE and the sub-GHz radios
+      without it.
+
+config AKIRA_RADIO_WIFI_MESH_SSID
+    string "AkiraMesh WiFi transport SSID"
+    default "akiramesh"
+    depends on AKIRA_RADIO_WIFI_MESH
+    help
+      Fixed SSID the mesh gateway node's SoftAP advertises and every other
+      mesh node STA-connects to (radio_wifi.c). Same network for every
+      node in one mesh — not the board's general/cloud WiFi network.
+
+config AKIRA_RADIO_WIFI_MESH_PSK
+    string "AkiraMesh WiFi transport PSK (empty = open network)"
+    default "akiramesh123"
+    depends on AKIRA_RADIO_WIFI_MESH
+    help
+      Pre-shared key for the mesh SoftAP. Change from the default before
+      any real deployment.
+
+config AKIRA_RADIO_WIFI_MESH_PORT
+    int "AkiraMesh WiFi transport UDP port"
+    default 47500
+    range 1024 65535
+    depends on AKIRA_RADIO_WIFI_MESH
+    help
+      UDP port every mesh node binds/sends on for raw mesh frames.
+
+config AKIRA_RADIO_WIFI_MESH_MTU
+    int "AkiraMesh WiFi transport max frame payload (bytes)"
+    default 1400
+    depends on AKIRA_RADIO_WIFI_MESH
+    help
+      Reported via radio_ops.get_max_payload() — sizes mesh_state.mtu in
+      akira_mesh_init(). Kept under typical WiFi/UDP MTU minus headers.
+
+config AKIRA_RADIO_WIFI_MESH_CONNECT_TIMEOUT_MS
+    int "AkiraMesh WiFi STA connect timeout (ms)"
+    default 15000
+    depends on AKIRA_RADIO_WIFI_MESH
+    help
+      How long a non-gateway node's wifi_radio_init() blocks waiting to
+      associate with the mesh gateway's SoftAP before failing.
+
+endif # WIFI
+
 config AKIRA_MATTER
     bool "Enable Matter protocol support"
     default n
@@ -1168,7 +1223,7 @@ config AKIRA_MESH
     depends on AKIRA_RADIO_MANAGER
     help
       Enable AkiraMesh - custom lightweight mesh networking protocol.
-      Supports multi-transport (BLE Mesh, 802.15.4, ESP-NOW),
+      Supports multi-transport (BLE, 802.15.4, WiFi, SubGHz/LoRa),
       multi-hop routing, WASM app distribution, and state synchronization.
 
 if AKIRA_MESH
@@ -1201,23 +1256,25 @@ config AKIRA_MESH_TRANSPORT_802154
     help
       Enable custom protocol over 802.15.4 (higher throughput)
 
-config AKIRA_MESH_TRANSPORT_ESPNOW
-    bool "Enable ESP-NOW transport"
-    default n
-    depends on WIFI_ESP32
+config AKIRA_MESH_TRANSPORT_WIFI
+    bool "Enable WiFi transport"
+    default y if WIFI
+    depends on WIFI
     help
-      Enable ESP-NOW transport (ESP32 optimization)
+      Enable AkiraMesh over WiFi (radio_wifi.c, UDP over a single-SoftAP
+      segment) — highest throughput of the four transports, single-hop
+      range only (see AKIRA_RADIO_WIFI_MESH_* for SSID/PSK/port).
 
 config AKIRA_MESH_MAX_RETRIES
     int "End-to-end retransmit attempts (beyond initial send)"
-    default 3
+    default 10
     help
       Number of retransmissions before a reliable-delivery packet is
       declared failed. Total attempts = this value + 1 (initial send).
 
 config AKIRA_MESH_ACK_TIMEOUT_MS
     int "End-to-end ACK timeout (ms)"
-    default 500
+    default 1000
     help
       Time to wait for an end-to-end ACK before retransmitting.
 
@@ -1280,6 +1337,53 @@ config AKIRA_MESH_MAX_SESSIONS
     help
       Maximum number of peers with a simultaneously cached E2E session key.
 
+config AKIRA_MESH_RREQ_RREP_SIGNING
+    bool "Sign RREQ/RREP handshake (Ed25519 + TOFU pin)"
+    default n
+    depends on AKIRA_MESH_E2E_CRYPTO
+    select AKIRA_ED25519
+    help
+      Closes the unauthenticated-ECDH MITM gap: without this, a malicious
+      relay can swap in its own ephemeral pubkey on both legs of the
+      RREQ/RREP handshake and transparently decrypt/re-encrypt traffic
+      through itself. With this on, orig_identity_pub/target_prekey_pub
+      are Ed25519-signed and the signer's key is TOFU-pinned per node ID
+      (see mesh_aodv.c). Sent as a separate follow-up frame (RREQ_SIG/
+      RREP_SIG), not inline — Ed25519 sig+pubkey is a fixed 96B that the
+      base RREQ/RREP (already 109B/105B) can't absorb on every radio;
+      CC1121's 125B FIFO has no headroom for it inline. Off = route
+      discovery unauthenticated (passive-eavesdropping-safe only).
+
+config AKIRA_MESH_SIGN_PENDING_MAX
+    int "Pending RREQ/RREP entries awaiting their sig frame"
+    default 4
+    depends on AKIRA_MESH_RREQ_RREP_SIGNING
+    help
+      A RREQ/RREP is held (not processed or relayed) until its matching
+      _SIG frame arrives or AKIRA_MESH_SIGN_WAIT_MS elapses. Separate
+      small table from AKIRA_MESH_MAX_PINS — this bounds concurrent
+      in-flight discoveries, not known peers.
+
+config AKIRA_MESH_SIGN_WAIT_MS
+    int "Max wait for a RREQ/RREP's sig follow-up frame (ms)"
+    default 800
+    depends on AKIRA_MESH_RREQ_RREP_SIGNING
+    help
+      The base frame and its _SIG follow-up are sent back-to-back but
+      arrive independently over the radio — CSMA backoff/requeue can
+      reorder frames within the same priority lane — so this bounds how
+      long a hop holds an unverified RREQ/RREP before giving up on it.
+
+config AKIRA_MESH_MAX_PINS
+    int "TOFU signing-key pin table size (peers)"
+    default 8
+    depends on AKIRA_MESH_RREQ_RREP_SIGNING
+    help
+      Maximum number of peer node IDs with a pinned Ed25519 signing key
+      (trust-on-first-use, see mesh_aodv.c RREQ/RREP handling). A relay
+      that swaps in a different key for an already-pinned node ID is
+      rejected. Oldest pin evicted when full.
+
 config AKIRA_MESH_SESSION_LIFETIME_S
     int "Session-key TTL (s)"
     default 300
@@ -1292,7 +1396,7 @@ config AKIRA_MESH_SESSION_LIFETIME_S
 
 config AKIRA_MESH_RX_STACK_SIZE
     int "Mesh RX thread stack size"
-    default 2048
+    default 3072
     help
       Stack size for the mesh receive/dispatch thread.
 
@@ -1301,6 +1405,19 @@ config AKIRA_MESH_RX_PRIORITY
     default 7
     help
       Scheduling priority for the mesh receive thread.
+
+config AKIRA_MESH_TX_PRIORITY
+    int "Mesh TX thread priority"
+    default 6
+    help
+      Scheduling priority for the mesh transmit thread. Higher (lower
+      number) than AKIRA_MESH_RX_PRIORITY: TX holds radio->lock for the
+      whole send, including the TX_DONE poll — if RX runs at the same
+      priority, its idle-yield wakeup contends for that same lock every
+      cycle and each contended re-lock attempt costs a same-priority
+      context switch, stretching every poll iteration of an in-flight
+      send. Giving TX strict priority over an idle-polling RX removes
+      that tax without changing RX's own behavior.
 
 config AKIRA_MESH_RX_POLL_MS
     int "Mesh RX listen-window (ms)"
@@ -1311,6 +1428,175 @@ config AKIRA_MESH_RX_POLL_MS
       with only a brief gap afterward to let TX in. Longer = better packet
       capture but more TX latency on the shared half-duplex radio.
 
+config AKIRA_MESH_RX_IDLE_YIELD_MS
+    int "Mesh RX thread idle yield (ms)"
+    default 200
+    help
+      Sleep this long when a recv cycle finds nothing (IRQ-driven radios
+      return almost instantly either way). Without it the RX thread spins,
+      continuously re-acquiring the shared SPI bus lock and starving other
+      devices on the same bus (e.g. an SD card) of a fair turn.
+
+config AKIRA_MESH_MAC_TXQ_CRITICAL_LEN
+    int "MAC critical-lane TX queue depth"
+    default 8
+    help
+      Depth of the critical-priority TX queue (RREQ/RREP/RERR). Checked
+      first on every MAC TX thread iteration.
+
+config AKIRA_MESH_MAC_TXQ_HIGH_LEN
+    int "MAC high-lane TX queue depth"
+    default 8
+    help
+      Depth of the high-priority TX queue (ACK).
+
+config AKIRA_MESH_MAC_TXQ_MEDIUM_LEN
+    int "MAC medium-lane TX queue depth"
+    default 8
+    help
+      Depth of the medium-priority TX queue (STATUS_QUERY/STATUS_RESP/
+      STREAM_STATUS_*).
+
+config AKIRA_MESH_MAC_TXQ_LOW_LEN
+    int "MAC low-lane TX queue depth"
+    default 8
+    help
+      Depth of the low-priority TX queue (DATA/APP_CHUNK/STREAM_DATA).
+      Checked last on every MAC TX thread iteration.
+
+config AKIRA_MESH_LORA_SF
+    int "Mesh LoRa spreading factor"
+    default 7
+    help
+      Spreading factor mesh forces at LoRa bring-up, independent of the
+      chip's own power-on default — measured fastest at SF7/BW500 in the
+      airtime sweep (see AKIRA_MESH_LORA_BW_HZ).
+
+config AKIRA_MESH_LORA_BW_HZ
+    int "Mesh LoRa bandwidth (Hz)"
+    default 500000
+    help
+      Bandwidth mesh forces at LoRa bring-up. The chip's own devicetree
+      default (akira_default_lora_bw_hz) is 125000 Hz, tuned for range —
+      leaving mesh on that default cost 4x the real airtime per frame
+      before this was set explicitly. 500000 was measured fastest.
+
+config AKIRA_MESH_MAC_POLL_MS
+    int "MAC TX thread idle/backoff poll interval (ms)"
+    default 10
+    help
+      Sleep this long when all TX lanes are empty, or when the frame at
+      the head of a lane isn't eligible to send yet (CCA backoff not
+      elapsed). Bounds how long a higher-priority frame arriving mid-wait
+      has to wait before the TX thread notices it.
+
+config AKIRA_MESH_CCA_BUSY_RSSI_DBM
+    int "CCA channel-busy RSSI threshold (dBm)"
+    default -85
+    help
+      RSSI at or above this value (less negative = stronger signal) is
+      treated as "channel busy" by software CSMA/CA. Only consulted on
+      radios advertising RADIO_CAP_CCA.
+
+config AKIRA_MESH_CCA_BACKOFF_MAX_MS
+    int "CCA random backoff ceiling (ms)"
+    default 50
+    help
+      On a busy channel, the MAC TX thread waits a random
+      0..this-value delay before rechecking.
+
+config AKIRA_MESH_CCA_MAX_RETRIES
+    int "CCA busy-recheck attempts before sending anyway"
+    default 3
+    help
+      CCA reduces collisions, it does not replace the existing ACK/retry
+      reliability backstop — a frame is never dropped purely because the
+      channel still looked busy after this many rechecks.
+
+config AKIRA_MESH_LOCAL_REPAIR_TIMEOUT_MS
+    int "Local route repair wait before falling back to RERR (ms)"
+    default 2000
+    help
+      When a relay node's forward lookup misses, it queues the packet and
+      fires its own RREQ before bouncing an error back to the original
+      source. This is how long it waits for that local RREQ to resolve.
+
+config AKIRA_MESH_RREQ_MAX_RETRIES
+    int "Extra RREQ attempts per route discovery"
+    default 2
+    help
+      Total RREQ attempts for one discovery = this value + 1 (the initial
+      attempt). Each retry's wait interval doubles (exponential backoff).
+
+config AKIRA_MESH_NEIGHBOR_TIMEOUT_MS
+    int "Neighbor-table entry eviction age (ms)"
+    default 60000
+    help
+      A neighbor not heard from (no beacon) for longer than this is
+      dropped from the node table, freeing the slot for new discoveries.
+      Should exceed roughly 3x beacon_interval_ms.
+
+config AKIRA_MESH_STREAM_WINDOW
+    int "Stream-mode selective-repeat window size (frames)"
+    default 8
+    help
+      Max frames in flight at once for akira_mesh_send_stream(), matching
+      the MAC bulk-lane queue depth.
+
+config AKIRA_MESH_STREAM_TX_GAP_MS
+    int "Stream-mode inter-frame pacing gap (ms)"
+    default 20
+    help
+      Minimum delay between consecutive frames within one burst, so a
+      stream send doesn't monopolize the shared channel even without
+      waiting for a per-frame ack.
+
+config AKIRA_MESH_STREAM_STATUS_INTERVAL
+    int "Stream-mode frames between STATUS_REQ checks"
+    default 8
+    help
+      How many frames the sender transmits before asking the receiver
+      which indices in the current window actually arrived.
+
+config AKIRA_MESH_ROUTE_DISCOVERY_POLL_MS
+    int "akira_mesh_send_stream() cold-path route/session poll interval (ms)"
+    default 100
+    help
+      How often akira_mesh_send_stream() re-checks for a resolved route and
+      installed E2E session while waiting out RREQ/RREP discovery for a
+      cold destination.
+
+config AKIRA_MESH_APP_AUTO_INSTALL
+    bool "Auto-install apps received via mesh distribution"
+    default y
+    depends on AKIRA_APP_MANAGER
+    help
+      Once a mesh app transfer completes and passes CRC, install it via
+      app_manager_install() automatically. If disabled, the reassembled
+      binary is only delivered to the registered mesh RX callback.
+
+config AKIRA_MESH_APP_TX_RETRIES
+    int "Mesh app chunk send retries (on window-full)"
+    default 4
+    help
+      How many times to retry a chunk send that returned -EBUSY (the
+      pending-ACK window is full) before giving up on the whole transfer.
+
+config AKIRA_MESH_APP_TX_GAP_MS
+    int "Mesh app chunk pacing gap (ms)"
+    default 20
+    help
+      Delay between chunk sends, so the transfer doesn't overrun
+      AKIRA_MESH_MAX_PENDING_ACKS on the shared half-duplex radio.
+
+config AKIRA_MESH_APP_RX_STALE_MS
+    int "Mesh app RX reassembly stale timeout (ms)"
+    default 30000
+    help
+      If no chunk/START activity is seen for this long, an in-flight
+      reassembly is considered abandoned (sender gave up or was reset).
+      A new APP_START for the same app_id is then allowed to restart it
+      instead of being ignored as a duplicate of a still-live transfer.
 config AKIRA_WASM_MESH
     bool "Register mesh_* as WASM native symbols"
     default y

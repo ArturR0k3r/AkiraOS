@@ -31,6 +31,9 @@ typedef enum {
 /* Core RF API functions (no security checks) */
 int akira_rf_init(akira_rf_chip_t chip);
 int akira_rf_deinit(void);
+
+/** Forget that @p handle is initialised, after another owner deinit'ed it. */
+void akira_rf_note_chip_deinit(const radio_handle_t *handle);
 /* True if a WASM app other than runtime slot @p slot is driving the RF API. */
 bool akira_rf_api_used_by_other(int slot);
 /* Make `chip` the active RF chip. Hardware-inits it on first select, then just
