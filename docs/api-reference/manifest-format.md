@@ -138,7 +138,7 @@ Array of permission strings.
 | `mqtt` / `mqtt.*` | `mqtt_*()` and `ha_light_*()` Home Assistant helpers |
 | `ble.scan` | BLE observer / passive scanning |
 | `ble.spam` | BLE advertisement spam and spoofing |
-| `mesh` / `mesh.*` | All `mesh_*()` AkiraMesh functions |
+| `mesh` / `mesh.*` | All `mesh_*()` AkiraMesh functions except `mesh_set_tdma()`, which needs `mesh.config` by name |
 | `sync` / `sync.*` | Reserved for AkiraSync — **not yet built**, see note below |
 
 > **`sync` is reserved.** `AKIRA_CAP_SYNC` (bit 39) is defined and the capability string

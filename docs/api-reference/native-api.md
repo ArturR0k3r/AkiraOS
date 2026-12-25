@@ -875,6 +875,7 @@ Gated by `CONFIG_AKIRA_WASM_MESH`. Capability: `mesh`.
 | `mesh_init` | `(i32, string, i32, i32) -> i32` |
 | `mesh_recv_pop` | `(ptr, ptr, len, i32) -> i32` |
 | `mesh_send` | `(ptr, ptr, len) -> i32` |
+| `mesh_set_tdma` | `(i32, i32, i32, i32) -> i32` — capability `mesh.config` |
 | `mesh_start` | `() -> i32` |
 | `mesh_stop` | `() -> i32` |
 

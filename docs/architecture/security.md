@@ -86,8 +86,9 @@ AkiraOS implements a **multi-layered security architecture** combining WASM sand
 #define AKIRA_CAP_BLE_SPAM       (1ULL << 37)  // BLE advertisement spam/spoof (ELEVATED)
 #define AKIRA_CAP_MESH           (1ULL << 38)  // AkiraMesh transport (ELEVATED)
 #define AKIRA_CAP_SYNC           (1ULL << 39)  // AkiraSync ordering (see note below)
+#define AKIRA_CAP_MESH_CONFIG    (1ULL << 40)  // Mesh MAC setup (ELEVATED)
 
-#define AKIRA_CAP_MAX_BIT        39
+#define AKIRA_CAP_MAX_BIT        40
 ```
 
 > **AkiraSync is not built yet.** `AKIRA_CAP_SYNC` and the `CONFIG_AKIRA_SYNC*` options

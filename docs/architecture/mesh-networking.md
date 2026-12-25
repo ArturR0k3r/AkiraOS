@@ -138,6 +138,43 @@ graph LR
   layer above is the actual reliability backstop. Only meaningful on radios
   advertising `RADIO_CAP_CCA` (CC1121/LR2021); skipped for BLE.
 
+### TDMA (`macs/mac_tdma.c`)
+
+The other MAC, chosen at mesh init; CSMA (`macs/mac_csma.c`) stays the default. Build it with
+`CONFIG_AKIRA_MESH_MAC_TDMA=y`. All nodes of a network run the same MAC. The radio must report
+RX time (LR2021 only so far).
+
+A cycle is `slot_count` slots of `slot_ms` plus one contention slot, by default 8 x 300 ms
+(2.7 s, at most 8 nodes within two hops). One node is the **host** and defines the cycle. The
+others take time from its beacons, relayed hop by hop, and pick a slot free within two hops.
+A node sends only in its slot, several frames if they fit; beacons also use the contention
+slot.
+
+```c
+cfg.mac  = AKIRA_MESH_MAC_TDMA;
+cfg.tdma = (akira_mesh_tdma_config_t){
+    .role       = AKIRA_MESH_TDMA_HOST,          /* or _NODE */
+    .slot_count = AKIRA_MESH_TDMA_DEFAULT_SLOT_COUNT,  /* host only */
+    .slot_ms    = AKIRA_MESH_TDMA_DEFAULT_SLOT_MS,     /* host only */
+    .slot       = AKIRA_MESH_TDMA_SLOT_AUTO,     /* or a fixed index */
+};
+```
+
+- Shell: `mesh init 01 lora gw tdma-host`, `mesh init 02 lora tdma`; `mesh info` shows sync,
+  level, slot and slot conflicts.
+- WASM: `mesh_set_tdma(role, slot_count, slot_ms, slot)` before `mesh_init()`, capability
+  `mesh.config`.
+- Until a node hears a host it transmits nothing and `send` returns `-ENOTCONN`. It goes
+  quiet again after `CONFIG_AKIRA_MESH_TDMA_STALE_CYCLES` (12) cycles without the host.
+- Latency is about `hops x cycle`; the ACK timeout is twice that.
+
+**Limits**
+
+- Beacons are not authenticated: anyone in range can disturb time and slots.
+- **Duty cycle:** nothing enforces it. A busy node transmits for a large part of its slot every
+  cycle, which can exceed the 868 MHz sub-band limit; check the limit before field use.
+- Tested on two boards only. Relaying over three or more hops and slot reuse are untested.
+
 ## Packet Format
 
 Every frame has the same 21-byte header, then a type-specific body:
@@ -173,7 +210,9 @@ sent you the radio packet. Route-finding frames (RREQ/RREP) separately track
 | File | Job |
 |---|---|
 | `mesh_manager.c` | wiring, public API, RX routing |
-| `mesh_mac.c` | radio access, priority TX queue, CSMA/CA |
+| `mesh_mac.c` | radio access, priority TX queue |
+| `macs/mac_csma.c` / `macs/mac_tdma.c` | when to transmit (CCA and backoff, or time slots) |
+| `macs/tdma_sched.c` | TDMA slot arithmetic, host-testable |
 | `mesh_aodv.c` | route finding (AODV) |
 | `mesh_router.c` | pluggable router registry (register/get_active) |
 | `mesh_transport.c` | reliable + unreliable send, encryption, stream mode |
