@@ -422,6 +422,9 @@ int akira_mesh_send(const uint8_t *dest_id, const uint8_t *data, size_t len)
     if (!mesh_state.started) {
         return -ENODEV;
     }
+    if (!mesh_mac_ready()) {
+        return -ENOTCONN;
+    }
 
     if (is_broadcast(dest_id)) {
         if (len > mesh_state.mtu - sizeof(struct mesh_header)) {
@@ -453,6 +456,9 @@ int akira_mesh_send_unreliable(const uint8_t *dest_id, const uint8_t *data, size
     if (!mesh_state.started) {
         return -ENODEV;
     }
+    if (!mesh_mac_ready()) {
+        return -ENOTCONN;
+    }
     if (is_broadcast(dest_id)) {
         return -EINVAL;  /* unicast only */
     }
@@ -472,6 +478,9 @@ int akira_mesh_broadcast(const uint8_t *data, size_t len, uint8_t max_hops)
 {
     if (!mesh_state.started) {
         return -ENODEV;
+    }
+    if (!mesh_mac_ready()) {
+        return -ENOTCONN;
     }
     if (!data) {
         return -EINVAL;

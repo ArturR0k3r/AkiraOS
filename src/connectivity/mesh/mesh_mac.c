@@ -93,11 +93,20 @@ int mesh_mac_start(radio_handle_t *radio, const akira_mesh_config_t *cfg)
                 CONFIG_AKIRA_MESH_MAC_TXQ_MEDIUM_LEN);
     k_msgq_init(&s_txq_low, s_txq_low_buf, sizeof(struct mac_frame),
                 CONFIG_AKIRA_MESH_MAC_TXQ_LOW_LEN);
+    s_mac.ops = NULL;
 #if defined(CONFIG_AKIRA_MESH_MAC_CSMA)
-    s_mac.ops = &mesh_mac_csma_ops;
-#else
-    return -ENOTSUP;
+    if (cfg->mac == AKIRA_MESH_MAC_CSMA) {
+        s_mac.ops = &mesh_mac_csma_ops;
+    }
 #endif
+#if defined(CONFIG_AKIRA_MESH_MAC_TDMA)
+    if (cfg->mac == AKIRA_MESH_MAC_TDMA) {
+        s_mac.ops = &mesh_mac_tdma_ops;
+    }
+#endif
+    if (!s_mac.ops) {
+        return -ENOTSUP;
+    }
     if (s_mac.ops->start) {
         int ret = s_mac.ops->start(radio, cfg);
         if (ret) {
@@ -186,6 +195,11 @@ uint32_t mesh_mac_ack_timeout_ms(void)
     return (round_trip > base) ? round_trip : base;
 }
 
+bool mesh_mac_ready(void)
+{
+    return !s_mac.ops || !s_mac.ops->ready || s_mac.ops->ready();
+}
+
 int mesh_mac_send(mesh_mac_prio_t prio, const uint8_t *buf, size_t len)
 {
     if (!s_mac.running || !s_mac.radio){
@@ -197,6 +211,9 @@ int mesh_mac_send(mesh_mac_prio_t prio, const uint8_t *buf, size_t len)
     if ((unsigned)prio >= ARRAY_SIZE(s_txq_lanes)){
         return -EINVAL;
     }
+    if (!mesh_mac_ready()) {
+        return -ENOTCONN;
+    }
     struct mac_frame f = { .len = (uint16_t)len, .retry_at = 0, .cca_attempts = 0,
                            .queued_at = k_uptime_get() };
     memcpy(f.data, buf, len);
@@ -205,6 +222,19 @@ int mesh_mac_send(mesh_mac_prio_t prio, const uint8_t *buf, size_t len)
     }
     k_sem_give(&s_mac_tx_wake);   /* wake the TX thread to send it now */
     return 0;
+}
+
+int akira_mesh_tdma_get_status(akira_mesh_tdma_status_t *out)
+{
+    if (!out) {
+        return -EINVAL;
+    }
+#if defined(CONFIG_AKIRA_MESH_MAC_TDMA)
+    if (s_mac.running && s_mac.ops == &mesh_mac_tdma_ops) {
+        return mesh_mac_tdma_status(out);
+    }
+#endif
+    return -ENOTSUP;
 }
 
 mesh_mac_prio_t mesh_mac_prio_for_msg_type(uint8_t msg_type)
@@ -302,11 +332,10 @@ static void mesh_mac_tx_thread_fn(void *a, void *b, void *c)
              * backoff, sleep only until the earliest retry_at; otherwise block
              * until a new frame is enqueued (mesh_mac_send gives the sem). A
              * give arriving before the take is remembered, so no wakeup is
-             * lost. A slotted MAC waits in its gate instead. */
-            if (ops->slot_wait_ms && earliest_retry == 0) {
-                continue;
-            }
-            k_timeout_t wait = K_FOREVER;
+             * lost. A slotted MAC looks again while its slot
+             * is open, since its own frames do not give the sem. */
+            k_timeout_t wait = ops->slot_wait_ms ? K_MSEC(CONFIG_AKIRA_MESH_MAC_POLL_MS)
+                                                 : K_FOREVER;
             if (earliest_retry != 0) {
                 int64_t dt = earliest_retry - k_uptime_get();
                 wait = (dt > 0) ? K_MSEC(dt) : K_NO_WAIT;

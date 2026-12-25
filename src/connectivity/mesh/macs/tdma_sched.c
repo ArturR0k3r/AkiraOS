@@ -7,6 +7,12 @@
 
 #include "tdma_sched.h"
 
+bool tdma_params_valid(const struct tdma_params *p, uint32_t airtime_ms, uint32_t guard_ms)
+{
+    return p->slot_count >= 1 && p->slot_count <= TDMA_MAX_SLOTS &&
+           airtime_ms + guard_ms <= p->slot_ms;
+}
+
 uint32_t tdma_cycle_ms(const struct tdma_params *p)
 {
     return ((uint32_t)p->slot_count + 1) * p->slot_ms;

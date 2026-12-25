@@ -1502,6 +1502,31 @@ config AKIRA_MESH_MAC_TDMA
     help
       Time slots set up by a host node. Needs a radio that reports the RX time.
 
+config AKIRA_MESH_TDMA_GUARD_MS
+    int "TDMA guard time at the end of a slot (ms)"
+    default 90
+    depends on AKIRA_MESH_MAC_TDMA
+    help
+      Covers how long a transmit can stall on a radio bus shared with a
+      display or SD card (about 85 ms measured on akiraconsole_prod).
+
+config AKIRA_MESH_TDMA_BEACON_CYCLES
+    int "TDMA cycles between beacons"
+    default 4
+    depends on AKIRA_MESH_MAC_TDMA
+    help
+      Queued frames share the beacon's slot when they fit.
+
+config AKIRA_MESH_TDMA_PROBE_CYCLES
+    int "TDMA cycles between beacons moved to the contention window"
+    default 8
+    depends on AKIRA_MESH_MAC_TDMA
+
+config AKIRA_MESH_TDMA_STALE_CYCLES
+    int "TDMA cycles without news before the host or a neighbor is lost"
+    default 12
+    depends on AKIRA_MESH_MAC_TDMA
+
 config AKIRA_MESH_CCA_BUSY_RSSI_DBM
     int "CCA channel-busy RSSI threshold (dBm)"
     default -85

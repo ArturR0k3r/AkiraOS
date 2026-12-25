@@ -14,6 +14,9 @@ struct tdma_params {
     uint16_t slot_ms;
 };
 
+/* slot_count in range and a frame of airtime_ms plus the guard fits a slot. */
+bool tdma_params_valid(const struct tdma_params *p, uint32_t airtime_ms, uint32_t guard_ms);
+
 uint32_t tdma_cycle_ms(const struct tdma_params *p);
 
 /* ms from cycle position pos_ms until a frame of airtime_ms may start in slot;

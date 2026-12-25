@@ -30,6 +30,9 @@ int mesh_mac_deinit(void);
  * queue and returns immediately; the dedicated MAC TX thread does the actual
  * (possibly slow, e.g. ~240ms over BLE) radio send. -EBUSY if that lane is
  * full, -ENODEV if mesh_mac_start hasn't been called. */
+/* False while a slotted MAC has no time source. */
+bool mesh_mac_ready(void);
+
 int mesh_mac_send(mesh_mac_prio_t prio, const uint8_t *buf, size_t len);
 
 /* Maps an AKIRA_MESH_MSG_* wire type to its TX lane — for relay/retransmit

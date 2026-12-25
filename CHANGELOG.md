@@ -13,6 +13,7 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `refactor(mesh)`: the MAC protocol sits behind an ops table; CSMA/CA is `AKIRA_MESH_MAC_CSMA`.
 - `feat(mesh)`: TDMA slot arithmetic, host-tested (`tests/mesh_tdma`).
 - `feat(rf)`: LR2021 reports the RX-done time (`get_rx_time`).
+- `feat(mesh)`: multi-hop TDMA MAC, chosen at init (`AKIRA_MESH_MAC_TDMA`; `mesh init <id> lora [gw] tdma|tdma-host`).
 - `feat(mesh)`: AkiraMesh ported from the console firmware: separate MAC (CSMA), router (AODV),
   transport and app-distribution layers, LoRa (LR2021, SX1262 fallback) and Wi-Fi transports,
   optional RREQ/RREP signing, and DATA frames whose header is covered by the MAC (protocol

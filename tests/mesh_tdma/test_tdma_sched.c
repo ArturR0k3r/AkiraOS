@@ -24,5 +24,11 @@ int main(void)
     assert(!tdma_must_repick(o, 1, 9));
     assert(tdma_seq_newer(1, 65535));
     assert(!tdma_seq_newer(5, 5));
+
+    struct tdma_params none = {0, 120}, many = {33, 120}, shrt = {16, 105};
+    assert(tdma_params_valid(&p, 100, 10));
+    assert(!tdma_params_valid(&none, 100, 10));
+    assert(!tdma_params_valid(&many, 100, 10));
+    assert(!tdma_params_valid(&shrt, 100, 10));
     return 0;
 }

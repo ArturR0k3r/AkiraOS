@@ -75,7 +75,37 @@ typedef enum {
      * (-EHOSTUNREACH/-ENOTCONN) instead of queuing when no route/session
      * exists yet, unlike DATA's queue-and-retry-on-discovery. */
     AKIRA_MESH_MSG_DATA_UNRELIABLE,
+    AKIRA_MESH_MSG_TDMA_BEACON,   /* consumed by the TDMA MAC, single hop */
 } akira_mesh_msg_type_t;
+
+/* MAC protocol. All nodes of a network run the same one. */
+typedef enum {
+    AKIRA_MESH_MAC_CSMA = 0,
+    AKIRA_MESH_MAC_TDMA,
+} akira_mesh_mac_t;
+
+typedef enum {
+    AKIRA_MESH_TDMA_NODE = 0,
+    AKIRA_MESH_TDMA_HOST,      /* defines the cycle; one per network */
+} akira_mesh_tdma_role_t;
+
+#define AKIRA_MESH_TDMA_SLOT_AUTO           0xFF
+#define AKIRA_MESH_TDMA_DEFAULT_SLOT_COUNT  8
+#define AKIRA_MESH_TDMA_DEFAULT_SLOT_MS     300
+
+typedef struct {
+    akira_mesh_tdma_role_t role;
+    uint8_t  slot_count;       /* host only, 1..32 */
+    uint16_t slot_ms;          /* host only, must fit a full frame */
+    uint8_t  slot;             /* AKIRA_MESH_TDMA_SLOT_AUTO or a fixed index */
+} akira_mesh_tdma_config_t;
+
+typedef struct {
+    bool     synced;
+    uint8_t  level;            /* hops from the host */
+    uint8_t  slot;             /* AKIRA_MESH_TDMA_SLOT_AUTO = none yet */
+    uint16_t conflicts;        /* times this node had to move slot */
+} akira_mesh_tdma_status_t;
 
 /* Mesh configuration */
 typedef struct {
@@ -85,6 +115,8 @@ typedef struct {
     akira_mesh_transport_t transport;         /* Radio backend to use */
     uint8_t max_hops;                         /* Maximum hop count */
     uint32_t beacon_interval_ms;              /* Beacon transmission interval */
+    akira_mesh_mac_t mac;                     /* MAC protocol, default CSMA */
+    akira_mesh_tdma_config_t tdma;            /* read when mac is TDMA */
 } akira_mesh_config_t;
 
 /* Node information */
@@ -284,6 +316,9 @@ int akira_mesh_debug_link_restore(const uint8_t *peer_id);
  * whole simulation.
  */
 bool akira_mesh_debug_link_is_dropped(const uint8_t *peer_id);
+
+/* -ENOTSUP unless the mesh runs the TDMA MAC. */
+int akira_mesh_tdma_get_status(akira_mesh_tdma_status_t *out);
 
 #ifdef __cplusplus
 }

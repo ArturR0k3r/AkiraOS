@@ -879,6 +879,9 @@ if(CONFIG_AKIRA_MESH)
     )
     zephyr_library_sources_ifdef(CONFIG_AKIRA_MESH_MAC_CSMA
         ${AKIRA_OS_DIR}/src/connectivity/mesh/macs/mac_csma.c)
+    zephyr_library_sources_ifdef(CONFIG_AKIRA_MESH_MAC_TDMA
+        ${AKIRA_OS_DIR}/src/connectivity/mesh/macs/mac_tdma.c
+        ${AKIRA_OS_DIR}/src/connectivity/mesh/macs/tdma_sched.c)
 endif()
 
 if(CONFIG_AKIRA_WASM_MESH)

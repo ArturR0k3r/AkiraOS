@@ -2349,6 +2349,18 @@ static int cmd_mesh_info(const struct shell *sh, size_t argc, char **argv)
     shell_print(sh, "Active routes: %u", stats.routes_active);
     shell_print(sh, "Apps distributed: %u", stats.apps_distributed);
 
+    akira_mesh_tdma_status_t tdma;
+    if (akira_mesh_tdma_get_status(&tdma) == 0) {
+        if (!tdma.synced) {
+            shell_print(sh, "TDMA: unsynced");
+        } else if (tdma.slot == AKIRA_MESH_TDMA_SLOT_AUTO) {
+            shell_print(sh, "TDMA: synced, level %u, no slot yet", tdma.level);
+        } else {
+            shell_print(sh, "TDMA: synced, level %u, slot %u, %u conflicts",
+                        tdma.level, tdma.slot, tdma.conflicts);
+        }
+    }
+
     akira_mesh_app_rx_status_t rx;
     if (akira_mesh_get_app_rx_status(&rx) == 0 && rx.active) {
         shell_print(sh, "App RX: '%s' %u/%u chunks (%u bytes), last activity %u ms ago",
@@ -2416,7 +2428,7 @@ static void parse_node_id(const char *hex, uint8_t id[AKIRA_MESH_NODE_ID_LEN])
 static int cmd_mesh_init(const struct shell *sh, size_t argc, char **argv)
 {
     if (argc < 2) {
-        shell_error(sh, "Usage: mesh init <node_id_hex> [ble|sub|lora|wifi] [gw]  (e.g. mesh init 01 wifi gw)");
+        shell_error(sh, "Usage: mesh init <node_id_hex> [ble|sub|lora|wifi] [gw] [tdma|tdma-host]  (e.g. mesh init 01 wifi gw)");
         return -EINVAL;
     }
 
@@ -2443,9 +2455,26 @@ static int cmd_mesh_init(const struct shell *sh, size_t argc, char **argv)
         }
     }
 
-    bool is_gateway = (argc >= 4) && (strcmp(argv[3], "gw") == 0);
-
+    bool is_gateway = false;
     akira_mesh_config_t cfg = {0};
+
+    for (size_t i = 3; i < argc; i++) {
+        if (strcmp(argv[i], "gw") == 0) {
+            is_gateway = true;
+        } else if (strcmp(argv[i], "tdma") == 0 || strcmp(argv[i], "tdma-host") == 0) {
+            cfg.mac = AKIRA_MESH_MAC_TDMA;
+            cfg.tdma = (akira_mesh_tdma_config_t){
+                .role = strcmp(argv[i], "tdma") == 0 ? AKIRA_MESH_TDMA_NODE
+                                                     : AKIRA_MESH_TDMA_HOST,
+                .slot_count = AKIRA_MESH_TDMA_DEFAULT_SLOT_COUNT,
+                .slot_ms = AKIRA_MESH_TDMA_DEFAULT_SLOT_MS,
+                .slot = AKIRA_MESH_TDMA_SLOT_AUTO,
+            };
+        } else {
+            shell_error(sh, "Unknown option '%s' (want gw|tdma|tdma-host)", argv[i]);
+            return -EINVAL;
+        }
+    }
     cfg.node_id[AKIRA_MESH_NODE_ID_LEN - 1] = id;
     snprintf(cfg.node_name, sizeof(cfg.node_name), "akira-%02x", id);
     cfg.role = is_gateway ? AKIRA_MESH_ROLE_GATEWAY : AKIRA_MESH_ROLE_NODE;
@@ -2721,7 +2750,7 @@ static int cmd_mesh_stop(const struct shell *sh, size_t argc, char **argv)
 }
 
 SHELL_STATIC_SUBCMD_SET_CREATE(mesh_cmds,
-    SHELL_CMD_ARG(init, NULL, "Init mesh: <node_id_hex> [ble|sub|lora|wifi] [gw]", cmd_mesh_init, 2, 2),
+    SHELL_CMD_ARG(init, NULL, "Init mesh: <node_id_hex> [ble|sub|lora|wifi] [gw] [tdma|tdma-host]", cmd_mesh_init, 2, 3),
     SHELL_CMD_ARG(send, NULL, "Send: <dest_id_hex> <text>", cmd_mesh_send, 3, 0),
     SHELL_CMD_ARG(sendu, NULL, "Fire-and-forget send: <dest_id_hex> <text>", cmd_mesh_sendu, 3, 0),
     SHELL_CMD_ARG(sendu_burst, NULL, "Fire-and-forget throughput test: <dest_id_hex> <count> <size_bytes>", cmd_mesh_sendu_burst, 4, 0),
