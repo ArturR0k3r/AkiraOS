@@ -48,4 +48,7 @@ int mesh_mac_register_rx_cb(mesh_mac_rx_cb_t cb, void *ctx);
  * BLE/802.15.4) or when the radio isn't in LoRa mode. */
 uint32_t mesh_mac_ack_timeout_ms(void);
 
+/* Time on air of a len-byte frame at the radio's LoRa settings, 0 if not LoRa. */
+uint32_t mesh_mac_airtime_us(radio_handle_t *r, size_t len);
+
 #endif /* AKIRA_MESH_MAC_H */

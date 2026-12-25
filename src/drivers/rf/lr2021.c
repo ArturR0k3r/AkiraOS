@@ -209,6 +209,8 @@ static struct {
     int8_t tx_power_dbm;
     int16_t last_rx_rssi;           /* latched at RX_DONE, before any command
                                       * that could re-arm RX and overwrite it */
+    int64_t irq_ticks;              /* uptime at the last DIO interrupt */
+    int64_t last_rx_ticks;          /* irq_ticks latched at RX_DONE */
     radio_event_cb_t event_cb;
     void *event_user_data;
 } g_lr2021 AKIRA_BULK_BSS;
@@ -223,6 +225,7 @@ static void lr2021_irq_handler(const struct device *port, struct gpio_callback *
     ARG_UNUSED(port);
     ARG_UNUSED(cb);
     ARG_UNUSED(pins);
+    g_lr2021.irq_ticks = k_uptime_ticks();
     k_sem_give(&g_lr2021.irq_sem);
 }
 
@@ -1791,6 +1794,9 @@ static int lr2021_rx(uint8_t *buffer, size_t max_len, uint32_t timeout_ms) {
             return 0;
         }
         g_lr2021.last_rx_rssi = pre_rssi;
+        unsigned int key = irq_lock(); /* 64-bit read against the DIO ISR */
+        g_lr2021.last_rx_ticks = g_lr2021.irq_ticks;
+        irq_unlock(key);
         if (irq & LR2021_IRQ_CRC_ERROR) {
             LOG_WRN("LR2021 CRC error — discarding packet");
             if (pre_level > 0 && pre_level <= max_len) {
@@ -2148,6 +2154,13 @@ static int lr2021_ops_get_last_rx_rssi(radio_handle_t *h, int16_t *r) {
     *r = g_lr2021.last_rx_rssi;
     return 0;
 }
+static int lr2021_ops_get_rx_time(radio_handle_t *h, int64_t *us) {
+    ARG_UNUSED(h);
+    if (!us) return -EINVAL;
+    if (!g_lr2021.use_irq) return -ENOTSUP;
+    *us = k_ticks_to_us_floor64(g_lr2021.last_rx_ticks);
+    return 0;
+}
 static int lr2021_ops_set_mode(radio_handle_t *h, radio_mode_t m)   { ARG_UNUSED(h); return lr2021_set_mode(m); }
 static int lr2021_ops_set_modulation(radio_handle_t *h, radio_modulation_t m) { ARG_UNUSED(h); return lr2021_set_modulation(m); }
 static int lr2021_ops_set_bitrate(radio_handle_t *h, uint32_t bps)  { ARG_UNUSED(h); return lr2021_set_bitrate(bps); }
@@ -2185,6 +2198,7 @@ static const radio_ops_t lr2021_ops = {
     .set_power          = lr2021_ops_set_power,
     .get_rssi           = lr2021_ops_get_rssi,
     .get_last_rx_rssi   = lr2021_ops_get_last_rx_rssi,
+    .get_rx_time        = lr2021_ops_get_rx_time,
     .set_mode           = lr2021_ops_set_mode,
     .set_modulation     = lr2021_ops_set_modulation,
     .set_bitrate        = lr2021_ops_set_bitrate,

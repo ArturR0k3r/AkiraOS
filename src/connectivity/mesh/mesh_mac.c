@@ -133,13 +133,13 @@ int mesh_mac_register_rx_cb(mesh_mac_rx_cb_t cb, void *ctx)
     return 0;
 }
 
-/* Single-frame LoRa time-on-air estimate, ms. Tsym = 2^SF / BW and the
+/* Single-frame LoRa time-on-air estimate, us. Tsym = 2^SF / BW and the
  * 8-symbol preamble are the LR2021 datasheet's own basis (SF = chips/symbol
  * = 2^SF; 8-symbol preamble recommended for SF != 5,6); the payload-symbol
  * count and the low-data-rate-optimization threshold below are the standard
  * public LoRa PHY formula, not datasheet-specific values. Assumes explicit
  * header, CRC on — the driver's own TX default. */
-static uint32_t lora_airtime_ms(uint8_t sf, uint32_t bw_hz, uint8_t cr, size_t payload_bytes)
+static uint32_t lora_airtime_us(uint8_t sf, uint32_t bw_hz, uint8_t cr, size_t payload_bytes)
 {
     if (sf < 5 || sf > 12 || bw_hz == 0) {
         return 0;
@@ -156,21 +156,26 @@ static uint32_t lora_airtime_ms(uint8_t sf, uint32_t bw_hz, uint8_t cr, size_t p
 
     uint64_t preamble_us = 49ULL * tsym_us / 4; /* (8 + 4.25) symbols */
     uint64_t payload_us = (uint64_t)n_payload_sym * tsym_us;
-    return (uint32_t)((preamble_us + payload_us + 999) / 1000);
+    return (uint32_t)(preamble_us + payload_us);
+}
+
+uint32_t mesh_mac_airtime_us(radio_handle_t *r, size_t len)
+{
+    uint8_t sf, cr;
+    uint32_t bw_hz;
+
+    if (!r || !r->ops || !r->ops->get_lora_params ||
+        r->ops->get_lora_params(r, &sf, &bw_hz, &cr) != 0) {
+        return 0;
+    }
+    return lora_airtime_us(sf, bw_hz, cr, len);
 }
 
 uint32_t mesh_mac_ack_timeout_ms(void)
 {
     uint32_t base = CONFIG_AKIRA_MESH_ACK_TIMEOUT_MS;
-    if (!s_mac.radio || !s_mac.radio->ops || !s_mac.radio->ops->get_lora_params) {
-        return base;
-    }
-    uint8_t sf, cr;
-    uint32_t bw_hz;
-    if (s_mac.radio->ops->get_lora_params(s_mac.radio, &sf, &bw_hz, &cr) != 0) {
-        return base;
-    }
-    uint32_t frame_ms = lora_airtime_ms(sf, bw_hz, cr, MESH_MAC_PACKET_BUF_SIZE);
+    uint32_t frame_ms = DIV_ROUND_UP(mesh_mac_airtime_us(s_mac.radio,
+                                     MESH_MAC_PACKET_BUF_SIZE), USEC_PER_MSEC);
     if (frame_ms == 0) {
         return base;
     }
@@ -340,6 +345,7 @@ static void mesh_mac_rx_thread_fn(void *a, void *b, void *c)
         radio_handle_t *r = s_mac.radio;
         int n = -ENODEV;
         int16_t rssi = 0;
+        int64_t rx_time_us = 0;
         if (r->ops && r->ops->recv) {
             if (k_mutex_lock(&r->lock, K_MSEC(2000)) == 0) {
                 /* Short window: chip stays in continuous RX between cycles,
@@ -354,11 +360,14 @@ static void mesh_mac_rx_thread_fn(void *a, void *b, void *c)
                  * it doesn't invalidate the frame that was received. */
                 if (n > 0) {
                     radio_get_last_rx_rssi(r, &rssi);
+                    if (r->ops->get_rx_time) {
+                        r->ops->get_rx_time(r, &rx_time_us);
+                    }
                 }
                 k_mutex_unlock(&r->lock);
             }
         }
-        if (n > 0 && s_mac.ops->on_rx && s_mac.ops->on_rx(s_rx_buf, (size_t)n, 0)) {
+        if (n > 0 && s_mac.ops->on_rx && s_mac.ops->on_rx(s_rx_buf, (size_t)n, rx_time_us)) {
             continue;
         }
         if (n > 0) {

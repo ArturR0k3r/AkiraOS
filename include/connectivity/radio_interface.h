@@ -222,6 +222,8 @@ typedef struct {
      * reading get_rssi() returns) — for "signal strength to this specific
      * peer" use cases. NULL on radios that don't expose it. */
     int (*get_last_rx_rssi)(struct radio_handle *handle, int16_t *rssi);
+    /* Uptime in us of the RX-done interrupt of the last received frame */
+    int (*get_rx_time)(struct radio_handle *handle, int64_t *us);
     int (*set_mode)(struct radio_handle *handle, radio_mode_t mode);
 
     /* Modulation — gated by RADIO_CAP_MOD_* */
