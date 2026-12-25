@@ -453,10 +453,19 @@ int mesh_mac_tdma_status(akira_mesh_tdma_status_t *out)
     return 0;
 }
 
+/* A frame waits up to one cycle for its slot on every hop, there and back. */
+static uint32_t tdma_ack_timeout_ms(uint32_t csma_ms, uint8_t hops)
+{
+    uint32_t round_trip_ms = 2U * hops * tdma_cycle_ms(&s.p);
+
+    return MAX(round_trip_ms, csma_ms);
+}
+
 const mesh_mac_ops_t mesh_mac_tdma_ops = {
     .start = tdma_start,
     .on_rx = tdma_on_rx,
     .slot_wait_ms = tdma_slot_wait_ms,
     .own_frame = tdma_own_frame,
     .ready = tdma_ready,
+    .ack_timeout_ms = tdma_ack_timeout_ms,
 };

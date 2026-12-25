@@ -37,6 +37,8 @@ typedef struct {
      * the router invalidate/repair without Transport knowing routing
      * internals. */
     void (*notify_unreachable)(const uint8_t *dest_id);
+    /* Hops to dest_id on the known route, -1 without one. */
+    int  (*hop_count)(const uint8_t *dest_id);
     /* Periodic tick for the router's own timers (GC, RREQ retry, etc). */
     void (*tick)(uint32_t now_ms);
 } mesh_router_ops_t;

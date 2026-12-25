@@ -360,10 +360,11 @@ int mesh_transport_send_reliable(const uint8_t *dest_id, uint8_t msg_type,
         total = sizeof(*h) + len;
     }
     uint16_t seq = h->seq_num;
+    uint32_t ack_ms = mesh_mac_ack_timeout_for_ms(dest_id);
 
     k_mutex_lock(&s_transport.lock, K_FOREVER);
     int slot = mesh_ack_add(&s_transport.acks, seq, dest_id, pkt, total, now,
-                            now + mesh_mac_ack_timeout_ms());
+                            now + ack_ms);
     k_mutex_unlock(&s_transport.lock);
     if (slot < 0) {
         return -EBUSY;
@@ -393,9 +394,10 @@ int mesh_transport_send_reliable(const uint8_t *dest_id, uint8_t msg_type,
     uint16_t seq = h->seq_num;
 
     if (have_route) {
+        uint32_t ack_ms = mesh_mac_ack_timeout_for_ms(dest_id);
         k_mutex_lock(&s_transport.lock, K_FOREVER);
         int slot = mesh_ack_add(&s_transport.acks, seq, dest_id, pkt, total, now,
-                                now + mesh_mac_ack_timeout_ms());
+                                now + ack_ms);
         k_mutex_unlock(&s_transport.lock);
         if (slot < 0) {
             return -EBUSY;
@@ -821,7 +823,8 @@ static int stream_query_and_retransmit(const uint8_t *dest_id, const uint8_t *ct
         k_sem_reset(&s_stream_tx.status_sem);
         int64_t t0 = k_uptime_get();
         mesh_mac_send(MESH_MAC_PRIO_MEDIUM, pkt, sizeof(pkt));
-        int wait_ret = k_sem_take(&s_stream_tx.status_sem, K_MSEC(mesh_mac_ack_timeout_ms()));
+        int wait_ret = k_sem_take(&s_stream_tx.status_sem,
+                                  K_MSEC(mesh_mac_ack_timeout_for_ms(dest_id)));
         LOG_INF("stream status: base=%u window=%u attempt=%d wait=%lldms got_resp=%d",
                base_index, window, attempt, k_uptime_get() - t0, s_stream_tx.got_resp);
         if (wait_ret == 0 && s_stream_tx.got_resp) {
@@ -1101,12 +1104,20 @@ void mesh_transport_tick(uint32_t now_ms)
         uint8_t retries = 0;
         uint16_t retransmit_seq = 0;
 
+        uint8_t dest[AKIRA_MESH_NODE_ID_LEN];
+
         k_mutex_lock(&s_transport.lock, K_FOREVER);
         struct pending_ack *e = &s_transport.acks.e[i];
+        memcpy(dest, e->dest_id, sizeof(dest));
+        k_mutex_unlock(&s_transport.lock);
+        /* Asks the router, so outside the transport lock. */
+        uint32_t ack_ms = mesh_mac_ack_timeout_for_ms(dest);
+
+        k_mutex_lock(&s_transport.lock, K_FOREVER);
         elapsed_ms = now_ms - e->sent_at_ms;
         retries = e->retries;
         retransmit_seq = e->seq_num;
-        mesh_ack_action_t act = mesh_ack_tick(e, now_ms, mesh_mac_ack_timeout_ms());
+        mesh_ack_action_t act = mesh_ack_tick(e, now_ms, ack_ms);
         if (act == MESH_ACK_RETRANSMIT) {
             blen = e->len;
             if (blen > sizeof(buf)) {

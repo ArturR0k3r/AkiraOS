@@ -1112,6 +1112,15 @@ static int aodv_stop(void)
     return 0;
 }
 
+static int aodv_hop_count(const uint8_t *dest_id)
+{
+    k_mutex_lock(&s_aodv.lock, K_FOREVER);
+    struct route_entry *r = mesh_route_lookup(&s_aodv.routes, dest_id, k_uptime_get_32());
+    int hops = r ? r->hop_count : -1;
+    k_mutex_unlock(&s_aodv.lock);
+    return hops;
+}
+
 static const mesh_router_ops_t aodv_router_ops = {
     .start = aodv_start,
     .stop = aodv_stop,
@@ -1119,6 +1128,7 @@ static const mesh_router_ops_t aodv_router_ops = {
     .handle_control_frame = aodv_handle_control_frame,
     .queue_pending = aodv_queue_pending,
     .notify_unreachable = aodv_notify_unreachable,
+    .hop_count = aodv_hop_count,
     .tick = aodv_tick,
 };
 

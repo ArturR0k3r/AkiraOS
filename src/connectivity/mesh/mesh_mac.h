@@ -51,6 +51,10 @@ int mesh_mac_register_rx_cb(mesh_mac_rx_cb_t cb, void *ctx);
  * BLE/802.15.4) or when the radio isn't in LoRa mode. */
 uint32_t mesh_mac_ack_timeout_ms(void);
 
+/* The same, for the route to dest: a MAC may scale it with the hop count
+ * (TDMA does). Without a route it assumes max_hops, like the call above. */
+uint32_t mesh_mac_ack_timeout_for_ms(const uint8_t *dest);
+
 /* Time on air of a len-byte frame at the radio's LoRa settings, 0 if not LoRa. */
 uint32_t mesh_mac_airtime_us(radio_handle_t *r, size_t len);
 

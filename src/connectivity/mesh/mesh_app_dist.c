@@ -440,7 +440,7 @@ static int mesh_send_app_and_wait(const uint8_t *dest_id, uint8_t msg_type,
     mesh_mac_send(MESH_MAC_PRIO_LOW, pkt, total);
 
     int wait_ret = k_sem_take(&s_app_ack_wait.sem,
-                              K_MSEC(mesh_mac_ack_timeout_ms() *
+                              K_MSEC(mesh_mac_ack_timeout_for_ms(dest_id) *
                                      (CONFIG_AKIRA_MESH_MAX_RETRIES + 2)));
     bool acked = s_app_ack_wait.acked;
     s_app_ack_wait.active = false;
@@ -477,7 +477,8 @@ static int mesh_query_app_rx_progress(const uint8_t *dest_id, uint32_t app_id,
 
     mesh_mac_send(MESH_MAC_PRIO_MEDIUM, pkt, total);
 
-    int wait_ret = k_sem_take(&s_app_status_wait.sem, K_MSEC(mesh_mac_ack_timeout_ms()));
+    int wait_ret = k_sem_take(&s_app_status_wait.sem,
+                              K_MSEC(mesh_mac_ack_timeout_for_ms(dest_id)));
 
     s_app_status_wait.active = false;
     bool got = s_app_status_wait.got_resp;

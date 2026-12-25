@@ -12,6 +12,7 @@
 
 #include "mesh_mac.h"
 #include "mesh_mac_ops.h"
+#include "mesh_router.h"
 #include "connectivity/akira_mesh.h"
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
@@ -72,6 +73,7 @@ static struct {
     mesh_mac_rx_cb_t  rx_cb;
     void             *rx_ctx;
     bool              running;
+    uint8_t           max_hops;
 } s_mac;
 
 static uint8_t s_rx_buf[MESH_MAC_PACKET_BUF_SIZE]
@@ -114,6 +116,7 @@ int mesh_mac_start(radio_handle_t *radio, const akira_mesh_config_t *cfg)
         }
     }
     s_mac.radio = radio;
+    s_mac.max_hops = cfg->max_hops;
     s_mac.running = true;
     k_sem_give(&s_mac_tx_wake);   /* release the TX thread from its idle block */
     return 0;
@@ -180,7 +183,7 @@ uint32_t mesh_mac_airtime_us(radio_handle_t *r, size_t len)
     return lora_airtime_us(sf, bw_hz, cr, len);
 }
 
-uint32_t mesh_mac_ack_timeout_ms(void)
+static uint32_t contention_ack_timeout_ms(void)
 {
     uint32_t base = CONFIG_AKIRA_MESH_ACK_TIMEOUT_MS;
     uint32_t frame_ms = DIV_ROUND_UP(mesh_mac_airtime_us(s_mac.radio,
@@ -193,6 +196,29 @@ uint32_t mesh_mac_ack_timeout_ms(void)
      * recv() window holding the radio lock against a pending TX). */
     uint32_t round_trip = 2 * frame_ms + 200;
     return (round_trip > base) ? round_trip : base;
+}
+
+static uint32_t ack_timeout_for_hops(uint8_t hops)
+{
+    uint32_t csma_ms = contention_ack_timeout_ms();
+
+    if (!s_mac.ops || !s_mac.ops->ack_timeout_ms) {
+        return csma_ms;
+    }
+    return s_mac.ops->ack_timeout_ms(csma_ms, hops);
+}
+
+uint32_t mesh_mac_ack_timeout_ms(void)
+{
+    return ack_timeout_for_hops(s_mac.max_hops);
+}
+
+uint32_t mesh_mac_ack_timeout_for_ms(const uint8_t *dest)
+{
+    const mesh_router_ops_t *router = mesh_router_get_active();
+    int hops = (router && router->hop_count) ? router->hop_count(dest) : -1;
+
+    return ack_timeout_for_hops(hops < 0 ? s_mac.max_hops : (uint8_t)hops);
 }
 
 bool mesh_mac_ready(void)
