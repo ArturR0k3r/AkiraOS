@@ -19,6 +19,9 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   pre-allocated stack.
 
 ### Changed
+- `fix(settings)`: `akiraconsole_prod` uses `CONFIG_AKIRA_SETTINGS_MAX_VALUE_LEN=192`, as the
+  console firmware does. With the 136 default, entries it wrote were read with the wrong
+  layout and encrypted values came back still encrypted.
 - `feat(bt)`: The pairing BLE management requires is a choice,
   `CONFIG_AKIRA_BT_MGMT_PAIRING_*`, replacing the `CONFIG_AKIRA_BT_SECURE_PAIRING`
   switch (which remains as a derived symbol):
