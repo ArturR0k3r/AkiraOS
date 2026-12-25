@@ -30,5 +30,12 @@ int main(void)
     assert(!tdma_params_valid(&none, 100, 10));
     assert(!tdma_params_valid(&many, 100, 10));
     assert(!tdma_params_valid(&shrt, 100, 10));
+
+    /* Every offset leaves the contention window at least its minimum width. */
+    for (uint32_t rnd = 0; rnd < 500; rnd++) {
+        assert(tdma_cont_offset_ms(169, rnd) <= 169 - TDMA_CONT_MIN_WINDOW_MS);
+    }
+    assert(tdma_cont_offset_ms(169, 169 - TDMA_CONT_MIN_WINDOW_MS) == 169 - TDMA_CONT_MIN_WINDOW_MS);
+    assert(tdma_cont_offset_ms(TDMA_CONT_MIN_WINDOW_MS - 1, 7) == 0);
     return 0;
 }

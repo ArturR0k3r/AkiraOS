@@ -8,6 +8,8 @@
 #include <stdint.h>
 
 #define TDMA_MAX_SLOTS 32
+/* Narrowest contention-window opening a beacon can be aimed at. */
+#define TDMA_CONT_MIN_WINDOW_MS 30
 
 struct tdma_params {
     uint8_t  slot_count;
@@ -16,6 +18,9 @@ struct tdma_params {
 
 /* slot_count in range and a frame of airtime_ms plus the guard fits a slot. */
 bool tdma_params_valid(const struct tdma_params *p, uint32_t airtime_ms, uint32_t guard_ms);
+
+/* Where a contention beacon may start, picked from rnd, within room_ms. */
+uint32_t tdma_cont_offset_ms(uint32_t room_ms, uint32_t rnd);
 
 uint32_t tdma_cycle_ms(const struct tdma_params *p);
 

@@ -53,3 +53,11 @@ bool tdma_seq_newer(uint16_t a, uint16_t b)
 {
     return (int16_t)(a - b) > 0;
 }
+
+uint32_t tdma_cont_offset_ms(uint32_t room_ms, uint32_t rnd)
+{
+    if (room_ms < TDMA_CONT_MIN_WINDOW_MS) {
+        return 0;
+    }
+    return rnd % (room_ms - TDMA_CONT_MIN_WINDOW_MS + 1);
+}

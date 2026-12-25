@@ -304,7 +304,7 @@ static bool tdma_own_frame(uint8_t *buf, size_t cap, size_t *len)
             CONFIG_AKIRA_MESH_TDMA_BEACON_CYCLES) {
             uint32_t room = s.p.slot_ms - s.beacon_air_ms - CONFIG_AKIRA_MESH_TDMA_GUARD_MS;
 
-            s.cont_offset_ms = sys_rand32_get() % (room + 1);
+            s.cont_offset_ms = tdma_cont_offset_ms(room, sys_rand32_get());
             s.beacon_in_cont = true;
         } else {
             send = true;
