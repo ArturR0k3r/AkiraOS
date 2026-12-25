@@ -221,6 +221,11 @@ uint32_t mesh_mac_ack_timeout_for_ms(const uint8_t *dest)
     return ack_timeout_for_hops(hops < 0 ? s_mac.max_hops : (uint8_t)hops);
 }
 
+bool mesh_mac_slotted(void)
+{
+    return s_mac.ops && s_mac.ops->slot_wait_ms;
+}
+
 bool mesh_mac_ready(void)
 {
     return !s_mac.ops || !s_mac.ops->ready || s_mac.ops->ready();

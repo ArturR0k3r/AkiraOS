@@ -61,3 +61,16 @@ uint32_t tdma_cont_offset_ms(uint32_t room_ms, uint32_t rnd)
     }
     return rnd % (room_ms - TDMA_CONT_MIN_WINDOW_MS + 1);
 }
+
+bool tdma_follow(int64_t delta_us, int64_t limit_us, uint8_t *misses, int64_t *move_us)
+{
+    *move_us = 0;
+    if (delta_us > limit_us || delta_us < -limit_us) {
+        return ++(*misses) < TDMA_PHASE_MISS_LIMIT;
+    }
+    *misses = 0;
+    /* A sender stalled on its radio bus transmits after stamping, so an error
+     * only ever reads late: follow earlier at once, later slowly. */
+    *move_us = delta_us < TDMA_DRIFT_STEP_US ? delta_us : TDMA_DRIFT_STEP_US;
+    return true;
+}

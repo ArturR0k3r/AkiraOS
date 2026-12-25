@@ -27,8 +27,6 @@ LOG_MODULE_REGISTER(akira_mesh_tdma, CONFIG_AKIRA_LOG_LEVEL);
 
 /* How often an unsynced node looks again. */
 #define TDMA_UNSYNCED_WAIT_MS 1000
-/* How far one beacon may move the cycle start later: covers crystal drift. */
-#define TDMA_DRIFT_STEP_US    1000
 
 struct __packed tdma_beacon {
     uint8_t  level;       /* hops from the host */
@@ -77,6 +75,7 @@ static struct {
     uint32_t cont_offset_ms;   /* random start inside the window */
     bool     beacon_in_cont;   /* a beacon waits for the contention window */
     bool     claim_is_cont;    /* what the last gate opening was */
+    uint8_t  phase_misses;     /* beacons in a row that disagree on the cycle */
 } s;
 
 static int64_t now_us(void)
@@ -131,6 +130,15 @@ static void collect_owners(uint16_t owners[TDMA_MAX_SLOTS], bool two_hops, int64
     }
 }
 
+/* The next beacon goes to a random point of the contention window. */
+static void beacon_to_cont(void)
+{
+    uint32_t room = s.p.slot_ms - s.beacon_air_ms - CONFIG_AKIRA_MESH_TDMA_GUARD_MS;
+
+    s.cont_offset_ms = tdma_cont_offset_ms(room, sys_rand32_get());
+    s.beacon_in_cont = true;
+}
+
 static void pick_slot(int64_t now)
 {
     uint16_t owners[TDMA_MAX_SLOTS];
@@ -153,7 +161,7 @@ static void pick_slot(int64_t now)
         }
         s.slot = (uint8_t)slot;
     }
-    s.beacon_in_cont = true; /* announce it */
+    beacon_to_cont(); /* announce it */
     LOG_INF("slot %u, level %u", s.slot, s.level);
 }
 
@@ -302,10 +310,7 @@ static bool tdma_own_frame(uint8_t *buf, size_t cap, size_t *len)
         /* One in PROBE/BEACON beacons moves to the contention window. */
         if (sys_rand32_get() % CONFIG_AKIRA_MESH_TDMA_PROBE_CYCLES <
             CONFIG_AKIRA_MESH_TDMA_BEACON_CYCLES) {
-            uint32_t room = s.p.slot_ms - s.beacon_air_ms - CONFIG_AKIRA_MESH_TDMA_GUARD_MS;
-
-            s.cont_offset_ms = tdma_cont_offset_ms(room, sys_rand32_get());
-            s.beacon_in_cont = true;
+            beacon_to_cont();
         } else {
             send = true;
         }
@@ -342,14 +347,22 @@ static void take_time(const struct tdma_beacon *b, int64_t start_us, int64_t now
     s.p.slot_count = b->slot_count;
     s.p.slot_ms = b->slot_ms;
     if (s.synced) {
-        /* A sender stalled on its radio bus transmits after stamping, so an
-         * error only ever reads late: follow earlier at once, later slowly. */
         int64_t c = cycle_us();
         int64_t delta = ((origin - s.origin_us) % c + c + c / 2) % c - c / 2;
+        int64_t move;
 
-        s.origin_us += MIN(delta, TDMA_DRIFT_STEP_US);
+        if (!tdma_follow(delta, CONFIG_AKIRA_MESH_TDMA_GUARD_MS * USEC_PER_MSEC,
+                         &s.phase_misses, &move)) {
+            LOG_WRN("cycle moved %lld us, resyncing", delta);
+            s.synced = false;
+            s.slot = AKIRA_MESH_TDMA_SLOT_AUTO;
+            s.beacon_in_cont = false;
+            return;
+        }
+        s.origin_us += move;
     } else {
         s.origin_us = origin;
+        s.phase_misses = 0;
     }
     s.level = MIN(b->level + 1, s.max_level);
     s.time_us = now;
@@ -439,7 +452,8 @@ static bool tdma_on_rx(const uint8_t *buf, size_t len, int64_t rx_time_us)
 
 static bool tdma_ready(void)
 {
-    return s.synced;
+    /* Without a slot nothing queued would ever go out. */
+    return s.synced && s.slot != AKIRA_MESH_TDMA_SLOT_AUTO;
 }
 
 int mesh_mac_tdma_status(akira_mesh_tdma_status_t *out)

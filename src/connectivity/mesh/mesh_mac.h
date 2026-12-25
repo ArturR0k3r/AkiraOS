@@ -30,8 +30,11 @@ int mesh_mac_deinit(void);
  * queue and returns immediately; the dedicated MAC TX thread does the actual
  * (possibly slow, e.g. ~240ms over BLE) radio send. -EBUSY if that lane is
  * full, -ENODEV if mesh_mac_start hasn't been called. */
-/* False while a slotted MAC has no time source. */
+/* False while a slotted MAC has no time source or slot. */
 bool mesh_mac_ready(void);
+
+/* True when frames wait for the MAC's own time slot (TDMA). */
+bool mesh_mac_slotted(void);
 
 int mesh_mac_send(mesh_mac_prio_t prio, const uint8_t *buf, size_t len);
 

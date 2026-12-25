@@ -164,7 +164,7 @@ cfg.tdma = (akira_mesh_tdma_config_t){
   level, slot and slot conflicts.
 - WASM: `mesh_set_tdma(role, slot_count, slot_ms, slot)` before `mesh_init()`, capability
   `mesh.config`.
-- Until a node hears a host it transmits nothing and `send` returns `-ENOTCONN`. It goes
+- Until a node hears a host and has a slot it transmits nothing and `send` returns `-ENOTCONN`. It goes
   quiet again after `CONFIG_AKIRA_MESH_TDMA_STALE_CYCLES` (12) cycles without the host.
 - Latency is about `hops x cycle`; the ACK timeout is twice that.
 

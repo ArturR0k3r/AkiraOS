@@ -861,6 +861,9 @@ int akira_mesh_send_stream(const uint8_t *dest_id, const uint8_t *data, size_t l
     if (!router) {
         return -ENODEV;
     }
+    if (!mesh_mac_ready()) {
+        return -ENOTCONN;
+    }
     if (s_stream_tx.active) {
         return -EBUSY;
     }

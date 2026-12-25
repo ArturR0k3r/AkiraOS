@@ -10,6 +10,10 @@
 #define TDMA_MAX_SLOTS 32
 /* Narrowest contention-window opening a beacon can be aimed at. */
 #define TDMA_CONT_MIN_WINDOW_MS 30
+/* How far one beacon may move the cycle start later: covers crystal drift. */
+#define TDMA_DRIFT_STEP_US      1000
+/* Beacons in a row outside the limit before the cycle counts as lost. */
+#define TDMA_PHASE_MISS_LIMIT   2
 
 struct tdma_params {
     uint8_t  slot_count;
@@ -20,6 +24,10 @@ struct tdma_params {
 bool tdma_params_valid(const struct tdma_params *p, uint32_t airtime_ms, uint32_t guard_ms);
 
 /* Where a contention beacon may start, picked from rnd, within room_ms. */
+/* delta_us: how far a beacon says the cycle start is from ours. Sets how far to
+ * move it; false once it has been beyond limit_us too often to still be synced. */
+bool tdma_follow(int64_t delta_us, int64_t limit_us, uint8_t *misses, int64_t *move_us);
+
 uint32_t tdma_cont_offset_ms(uint32_t room_ms, uint32_t rnd);
 
 uint32_t tdma_cycle_ms(const struct tdma_params *p);

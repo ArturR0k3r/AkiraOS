@@ -37,5 +37,15 @@ int main(void)
     }
     assert(tdma_cont_offset_ms(169, 169 - TDMA_CONT_MIN_WINDOW_MS) == 169 - TDMA_CONT_MIN_WINDOW_MS);
     assert(tdma_cont_offset_ms(TDMA_CONT_MIN_WINDOW_MS - 1, 7) == 0);
+
+    /* Cycle phase: small errors are followed, a lasting large one drops sync. */
+    uint8_t misses = 0;
+    int64_t move;
+    assert(tdma_follow(-80000, 90000, &misses, &move) && move == -80000); /* earlier: at once */
+    assert(tdma_follow(80000, 90000, &misses, &move) && move == TDMA_DRIFT_STEP_US);
+    assert(tdma_follow(-900000, 90000, &misses, &move) && move == 0);     /* one bad stamp */
+    assert(tdma_follow(0, 90000, &misses, &move) && misses == 0);
+    assert(tdma_follow(1200000, 90000, &misses, &move));
+    assert(!tdma_follow(1200000, 90000, &misses, &move));                  /* host restarted */
     return 0;
 }

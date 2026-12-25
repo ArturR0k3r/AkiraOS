@@ -380,6 +380,14 @@ static bool mesh_app_rx_chunk(const struct mesh_app_chunk_hdr *ch,
  * A beacon-discovered neighbor has no AODV route yet — so a fresh target
  * needs route discovery (router->resolve()'s own RREQ side effect) before
  * the real send. */
+/* App frames are not retransmitted by Transport. Under CSMA one wait covers all
+ * of a frame's tries; a TDMA timeout is whole cycles, so wait two and let the
+ * caller send again. */
+static uint32_t app_ack_wait_timeouts(void)
+{
+    return mesh_mac_slotted() ? 2 : CONFIG_AKIRA_MESH_MAX_RETRIES + 2;
+}
+
 static int mesh_send_app_and_wait(const uint8_t *dest_id, uint8_t msg_type,
                                   const uint8_t *data, size_t len)
 {
@@ -441,7 +449,7 @@ static int mesh_send_app_and_wait(const uint8_t *dest_id, uint8_t msg_type,
 
     int wait_ret = k_sem_take(&s_app_ack_wait.sem,
                               K_MSEC(mesh_mac_ack_timeout_for_ms(dest_id) *
-                                     (CONFIG_AKIRA_MESH_MAX_RETRIES + 2)));
+                                     app_ack_wait_timeouts()));
     bool acked = s_app_ack_wait.acked;
     s_app_ack_wait.active = false;
     return (wait_ret == 0 && acked) ? 0 : -ETIMEDOUT;
@@ -665,6 +673,10 @@ int akira_mesh_distribute_app(const uint8_t *dest_id, const char *app_name,
 {
     if (!dest_id || !app_name || !app_data || app_len == 0) {
         return -EINVAL;
+    }
+
+    if (!mesh_mac_ready()) {
+        return -ENOTCONN;
     }
 
     size_t name_len = strlen(app_name);
