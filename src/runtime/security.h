@@ -127,11 +127,15 @@ extern "C" {
  * Manifest string: "sync" */
 #define AKIRA_CAP_SYNC          (1ULL << 39)
 
-/* Highest CORE capability bit currently defined (AKIRA_CAP_SYNC = bit 39).
+/* Choose and set up the mesh's MAC protocol.
+ * Elevated privilege — the settings decide when a shared radio transmits. */
+#define AKIRA_CAP_MESH_CONFIG   (1ULL << 40)
+
+/* Highest CORE capability bit currently defined (AKIRA_CAP_MESH_CONFIG = bit 40).
  * Core bit numbers are frozen; new core capabilities take the next free bit up
  * to AKIRA_CAP_CORE_LAST_BIT and need a registry entry in security.c. Product
  * capabilities live in bits 48-63 (AKIRA_CAPABILITY_DEFINE). */
-#define AKIRA_CAP_MAX_BIT       39
+#define AKIRA_CAP_MAX_BIT       40
 
 /* Union of the CORE capability bits defined in this header.
  * Use akira_capability_known_mask() for the set the runtime grants: it also
@@ -150,7 +154,8 @@ extern "C" {
         AKIRA_CAP_STORAGE_WRITE | AKIRA_CAP_FS_WRITE | AKIRA_CAP_SETTINGS | \
         AKIRA_CAP_CRYPTO | AKIRA_CAP_POWER_CTRL | AKIRA_CAP_MATTER | \
         AKIRA_CAP_MQTT | AKIRA_CAP_WDT | AKIRA_CAP_MESH | \
-        AKIRA_CAP_APP_CONTROL | AKIRA_CAP_BLE_SPAM )
+        AKIRA_CAP_APP_CONTROL | AKIRA_CAP_BLE_SPAM | \
+        AKIRA_CAP_MESH_CONFIG )
 
 /**
  * @brief Sanitize a capability mask that came from an app-supplied manifest.

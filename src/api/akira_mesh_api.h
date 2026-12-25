@@ -29,6 +29,8 @@ int akira_native_mesh_broadcast(wasm_exec_env_t exec_env, void *data,
 int akira_native_mesh_recv_pop(wasm_exec_env_t exec_env, void *src_id_out,
                                void *buf, uint32_t max_len,
                                uint32_t timeout_ms);
+int akira_native_mesh_set_tdma(wasm_exec_env_t exec_env, int role,
+                               int slot_count, int slot_ms, int slot);
 int akira_native_mesh_get_nodes(wasm_exec_env_t exec_env, void *buf,
                                 uint32_t max_nodes);
 int akira_native_mesh_get_stats(wasm_exec_env_t exec_env, void *buf);

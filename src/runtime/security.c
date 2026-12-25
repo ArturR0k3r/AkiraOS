@@ -75,6 +75,7 @@ AKIRA_CORE_CAPABILITY(akira_cap_ble_scan,      "ble.scan",      36, AKIRA_CAP_BL
 AKIRA_CORE_CAPABILITY(akira_cap_ble_spam,      "ble.spam",      37, AKIRA_CAP_BLE_SPAM);
 AKIRA_CORE_CAPABILITY(akira_cap_mesh,          "mesh",          38, AKIRA_CAP_MESH);
 AKIRA_CORE_CAPABILITY(akira_cap_sync,          "sync",          39, AKIRA_CAP_SYNC);
+AKIRA_CORE_CAPABILITY(akira_cap_mesh_config,   "mesh.config",   40, AKIRA_CAP_MESH_CONFIG);
 
 /* Core manifest strings that are not registry names: legacy spellings,
  * wildcards and composites. Each maps to exactly the mask it has always

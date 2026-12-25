@@ -19,6 +19,7 @@
 #include "akira_mesh_api.h"
 
 #include <connectivity/akira_mesh.h>
+#include <connectivity/mesh/macs/tdma_sched.h>
 #include <runtime/security.h>
 #include <lib/mem_helper.h>
 
@@ -123,6 +124,11 @@ static bool          s_rx_ready;
 static bool          s_session;     /* an app currently owns the mesh */
 static int           s_owner_slot = -1; /* WASM slot that owns the session */
 static uint32_t      s_rx_dropped;
+
+/* TDMA settings for the next mesh_init() by the app that made them. */
+static akira_mesh_tdma_config_t s_tdma;
+static bool          s_tdma_set;
+static int           s_tdma_slot = -1; /* WASM slot that made them */
 
 static K_MUTEX_DEFINE(s_lock);
 
@@ -268,6 +274,47 @@ static void mesh_unlock(wasm_exec_env_t exec_env)
 
 /* ---- Natives ------------------------------------------------------------ */
 
+/* mesh_set_tdma — sig "(iiii)i" */
+int akira_native_mesh_set_tdma(wasm_exec_env_t exec_env, int role,
+                               int slot_count, int slot_ms, int slot)
+{
+    AKIRA_CHECK_CAP_OR_RETURN(exec_env, AKIRA_CAP_MESH_CONFIG, -EPERM);
+
+    if (role < AKIRA_MESH_TDMA_NODE || role > AKIRA_MESH_TDMA_HOST) {
+        return -EINVAL;
+    }
+    if (slot != AKIRA_MESH_TDMA_SLOT_AUTO &&
+        (slot < 0 || slot >= TDMA_MAX_SLOTS)) {
+        return -EINVAL;
+    }
+    /* A node takes the cycle from the host's beacons. */
+    if (role == AKIRA_MESH_TDMA_HOST &&
+        (slot_count < 1 || slot_count > TDMA_MAX_SLOTS ||
+         slot_ms < 1 || slot_ms > UINT16_MAX)) {
+        return -EINVAL;
+    }
+
+    int ret = mesh_lock(exec_env);
+
+    if (ret != 0) {
+        return ret;
+    }
+    if (s_session) {
+        mesh_unlock(exec_env);
+        return -EALREADY;
+    }
+    s_tdma = (akira_mesh_tdma_config_t){
+        .role = (akira_mesh_tdma_role_t)role,
+        .slot_count = (uint8_t)slot_count,
+        .slot_ms = (uint16_t)slot_ms,
+        .slot = (uint8_t)slot,
+    };
+    s_tdma_set = true;
+    s_tdma_slot = akira_runtime_slot_of_exec_env(exec_env);
+    mesh_unlock(exec_env);
+    return 0;
+}
+
 /* mesh_init — sig "(i$ii)i" */
 int akira_native_mesh_init(wasm_exec_env_t exec_env, int node_id,
                            const char *name, int role,
@@ -327,6 +374,11 @@ int akira_native_mesh_init(wasm_exec_env_t exec_env, int node_id,
     } else {
         snprintf(cfg.node_name, sizeof(cfg.node_name), "akira-%02X",
                  (unsigned)node_id);
+    }
+
+    if (s_tdma_set && s_tdma_slot == akira_runtime_slot_of_exec_env(exec_env)) {
+        cfg.mac = AKIRA_MESH_MAC_TDMA;
+        cfg.tdma = s_tdma;
     }
 
     int ret = -ENODEV;
@@ -404,6 +456,7 @@ int akira_native_mesh_stop(wasm_exec_env_t exec_env)
     rx_queue_free();
     s_session = false;
     s_owner_slot = -1;
+    s_tdma_set = false;
     mesh_unlock(exec_env);
     return ret;
 }
@@ -612,6 +665,7 @@ static void mesh_teardown_locked(void)
     rx_queue_free();
     s_session = false;
     s_owner_slot = -1;
+    s_tdma_set = false;
 }
 
 void akira_mesh_api_cleanup(void)
@@ -636,6 +690,9 @@ void akira_mesh_api_release(int slot)
     if (k_mutex_lock(&s_lock, K_MSEC(MESH_RELEASE_LOCK_MS)) != 0) {
         LOG_WRN("mesh: release lock busy; session of slot %d may linger", slot);
         return;
+    }
+    if (s_tdma_set && slot == s_tdma_slot) {
+        s_tdma_set = false;
     }
     if (s_session && slot == s_owner_slot) {
         mesh_teardown_locked();
@@ -663,6 +720,7 @@ AKIRA_APP_RESOURCE_DEFINE(mesh, 40, NULL, mesh_release);
 #include <akira_native_registry.h>
 
 static const NativeSymbol akira_mesh_natives[] = {
+    {"mesh_set_tdma",       (void *)akira_native_mesh_set_tdma,       "(iiii)i", NULL},
     {"mesh_init",           (void *)akira_native_mesh_init,           "(i$ii)i", NULL},
     {"mesh_start",          (void *)akira_native_mesh_start,          "()i",     NULL},
     {"mesh_stop",           (void *)akira_native_mesh_stop,           "()i",     NULL},
