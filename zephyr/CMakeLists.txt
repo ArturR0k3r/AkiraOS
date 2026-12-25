@@ -877,6 +877,8 @@ if(CONFIG_AKIRA_MESH)
         ${AKIRA_OS_DIR}/src/connectivity/mesh/mesh_transport.c
         ${AKIRA_OS_DIR}/src/connectivity/mesh/mesh_app_dist.c
     )
+    zephyr_library_sources_ifdef(CONFIG_AKIRA_MESH_MAC_CSMA
+        ${AKIRA_OS_DIR}/src/connectivity/mesh/macs/mac_csma.c)
 endif()
 
 if(CONFIG_AKIRA_WASM_MESH)

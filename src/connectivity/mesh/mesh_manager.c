@@ -318,10 +318,12 @@ int akira_mesh_init(const akira_mesh_config_t *config)
         }
     }
 
-    mesh_mac_init(mesh_state.radio);
     mesh_mac_register_rx_cb(mesh_rx_from_mac, NULL);
 
-    int aret = mesh_aodv_module_init(config, &mesh_state.stats);
+    int aret = mesh_mac_start(mesh_state.radio, config);
+    if (aret == 0) {
+        aret = mesh_aodv_module_init(config, &mesh_state.stats);
+    }
     if (aret) {
         mesh_mac_deinit();
         radio_manager_release(mesh_state.radio, "mesh");

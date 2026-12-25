@@ -1,6 +1,6 @@
 /**
  * @file mesh_mac.c
- * @brief AkiraMesh MAC layer — CSMA/CA, priority TX queue, RX thread
+ * @brief AkiraMesh MAC layer — priority TX queue, TX/RX threads, pluggable MAC
  *
  * Sole owner of the radio's send/recv calls. Everything above this file
  * enqueues frames instead of touching the radio directly, so a slow
@@ -11,10 +11,10 @@
  */
 
 #include "mesh_mac.h"
+#include "mesh_mac_ops.h"
 #include "connectivity/akira_mesh.h"
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
-#include <zephyr/random/random.h>
 #include <string.h>
 #include <errno.h>
 #include "lib/mem_helper.h"
@@ -42,7 +42,7 @@ struct mac_frame {
  * lanes cost ~4-9 KB depending on queue depth, so the buffers are placed in
  * PSRAM by hand instead — mac_frame is plain data, never touched by DMA or
  * from an ISR, so .ext_ram.bss is safe here. k_msgq_init() runs in
- * mesh_mac_init(), before s_mac.running is set — both threads gate on that
+ * mesh_mac_start(), before s_mac.running is set — both threads gate on that
  * flag before ever calling k_msgq_get/put, so there is no race. */
 static struct k_msgq s_txq_critical;
 static struct k_msgq s_txq_high;
@@ -68,6 +68,7 @@ static struct k_msgq * const s_txq_lanes[] = {
 
 static struct {
     radio_handle_t   *radio;
+    const mesh_mac_ops_t *ops;
     mesh_mac_rx_cb_t  rx_cb;
     void             *rx_ctx;
     bool              running;
@@ -79,7 +80,7 @@ static uint8_t s_rx_buf[MESH_MAC_PACKET_BUF_SIZE]
 #endif
 ;
 
-int mesh_mac_init(radio_handle_t *radio)
+int mesh_mac_start(radio_handle_t *radio, const akira_mesh_config_t *cfg)
 {
     if (!radio) {
         return -EINVAL;
@@ -92,6 +93,17 @@ int mesh_mac_init(radio_handle_t *radio)
                 CONFIG_AKIRA_MESH_MAC_TXQ_MEDIUM_LEN);
     k_msgq_init(&s_txq_low, s_txq_low_buf, sizeof(struct mac_frame),
                 CONFIG_AKIRA_MESH_MAC_TXQ_LOW_LEN);
+#if defined(CONFIG_AKIRA_MESH_MAC_CSMA)
+    s_mac.ops = &mesh_mac_csma_ops;
+#else
+    return -ENOTSUP;
+#endif
+    if (s_mac.ops->start) {
+        int ret = s_mac.ops->start(radio, cfg);
+        if (ret) {
+            return ret;
+        }
+    }
     s_mac.radio = radio;
     s_mac.running = true;
     k_sem_give(&s_mac_tx_wake);   /* release the TX thread from its idle block */
@@ -100,6 +112,9 @@ int mesh_mac_init(radio_handle_t *radio)
 
 int mesh_mac_deinit(void)
 {
+    if (s_mac.running && s_mac.ops->stop) {
+        s_mac.ops->stop();
+    }
     s_mac.running = false;
     s_mac.radio = NULL;
     for (size_t i = 0; i < ARRAY_SIZE(s_txq_lanes); i++) {
@@ -209,46 +224,38 @@ mesh_mac_prio_t mesh_mac_prio_for_msg_type(uint8_t msg_type)
     }
 }
 
-/* CCA: only meaningful on radios that advertise it (CC1121/LR2021 today;
- * BLE's extended-adv send doesn't set RADIO_CAP_CCA, so this is skipped for
- * it automatically — no special-casing needed). Locked like every other
- * radio access in this file (RX thread's recv() included) — an RSSI read
- * is its own SPI transaction on the same chip and must not interleave with
- * an in-flight send()/recv(). */
-static bool mesh_cca_busy(radio_handle_t *r)
-{
-    if (!radio_has_capability(r, RADIO_CAP_CCA)) {
-        return false;
-    }
-    if (k_mutex_lock(&r->lock, K_MSEC(2000)) != 0) {
-        return false; /* can't sense, just send */
-    }
-    int16_t rssi;
-    int ret = radio_get_rssi(r, &rssi);
-    k_mutex_unlock(&r->lock);
-    if (ret != 0) {
-        return false; /* can't sense, just send */
-    }
-    return rssi >= CONFIG_AKIRA_MESH_CCA_BUSY_RSSI_DBM;
-}
-
 static void mesh_mac_tx_thread_fn(void *a, void *b, void *c)
 {
     ARG_UNUSED(a); ARG_UNUSED(b); ARG_UNUSED(c);
     while (1) {
         if (!s_mac.running || !s_mac.radio || !s_mac.radio->ops || !s_mac.radio->ops->send) {
             /* Mesh not running: block indefinitely — zero wake-ups. The
-             * semaphore is given by mesh_mac_init() when mesh (re)starts. */
+             * semaphore is given by mesh_mac_start() when mesh (re)starts. */
             k_sem_take(&s_mac_tx_wake, K_FOREVER);
             continue;
         }
         radio_handle_t *r = s_mac.radio; /* latch: deinit() can NULL s_mac.radio concurrently */
+        const mesh_mac_ops_t *ops = s_mac.ops;
+
+        uint32_t slot_ms = ops->slot_wait_ms ? ops->slot_wait_ms() : 0;
+        if (slot_ms) {
+            k_sem_take(&s_mac_tx_wake, K_MSEC(slot_ms));
+            continue;
+        }
 
         struct mac_frame f;
         struct k_msgq *from = NULL;
         bool ready = false;
         int64_t now = k_uptime_get();
-        int64_t earliest_retry = 0;   /* 0 = no frame waiting on a CCA backoff */
+        int64_t earliest_retry = 0;   /* 0 = no frame waiting on a backoff */
+        size_t own_len;
+
+        if (ops->own_frame && ops->own_frame(f.data, sizeof(f.data), &own_len)) {
+            f.len = (uint16_t)own_len;
+            f.queued_at = now;
+            f.cca_attempts = 0;
+            ready = true;
+        }
 
         /* Top-down over all 4 lanes every pass, not just the first non-empty
          * one — a CRITICAL frame mid-backoff must not block a ready LOW
@@ -269,18 +276,15 @@ static void mesh_mac_tx_thread_fn(void *a, void *b, void *c)
                 continue;
             }
 
-            /* CCA never blocks a send indefinitely: after CCA_MAX_RETRIES
-             * busy requeues it sends anyway, since CCA reduces collisions
-             * but the ACK/retry layer above is the actual reliability
-             * backstop. */
-            if (f.cca_attempts < CONFIG_AKIRA_MESH_CCA_MAX_RETRIES && mesh_cca_busy(r)) {
-                f.cca_attempts++;
-                f.retry_at = now + (sys_rand32_get() % (CONFIG_AKIRA_MESH_CCA_BACKOFF_MAX_MS + 1));
+            uint32_t defer_ms = ops->frame_backoff_ms ?
+                                ops->frame_backoff_ms(r, &f.cca_attempts) : 0;
+            if (defer_ms) {
+                f.retry_at = now + defer_ms;
                 if (earliest_retry == 0 || f.retry_at < earliest_retry) {
                     earliest_retry = f.retry_at;
                 }
                 if (k_msgq_put(from, &f, K_NO_WAIT) != 0) {
-                    LOG_ERR("mesh_mac: frame dropped, lane %zu full re-queuing CCA backoff", i);
+                    LOG_ERR("mesh_mac: frame dropped, lane %zu full re-queuing backoff", i);
                 }
                 continue;
             }
@@ -293,7 +297,10 @@ static void mesh_mac_tx_thread_fn(void *a, void *b, void *c)
              * backoff, sleep only until the earliest retry_at; otherwise block
              * until a new frame is enqueued (mesh_mac_send gives the sem). A
              * give arriving before the take is remembered, so no wakeup is
-             * lost. */
+             * lost. A slotted MAC waits in its gate instead. */
+            if (ops->slot_wait_ms && earliest_retry == 0) {
+                continue;
+            }
             k_timeout_t wait = K_FOREVER;
             if (earliest_retry != 0) {
                 int64_t dt = earliest_retry - k_uptime_get();
@@ -350,6 +357,9 @@ static void mesh_mac_rx_thread_fn(void *a, void *b, void *c)
                 }
                 k_mutex_unlock(&r->lock);
             }
+        }
+        if (n > 0 && s_mac.ops->on_rx && s_mac.ops->on_rx(s_rx_buf, (size_t)n, 0)) {
+            continue;
         }
         if (n > 0) {
             LOG_DBG("mesh_mac RX: %d bytes, rssi=%d dBm", n, rssi);

@@ -3,6 +3,7 @@
 
 #include <stdint.h>
 #include <stddef.h>
+#include "connectivity/akira_mesh.h"
 #include "connectivity/radio_interface.h"
 
 #define MESH_MAC_PACKET_BUF_SIZE 256
@@ -22,13 +23,13 @@ typedef void (*mesh_mac_rx_cb_t)(const uint8_t *buf, size_t len, int16_t rssi, v
 
 /* Takes ownership of radio (already ops->init()'d by the caller — MAC only
  * drives send/recv/get_rssi, it doesn't bring the hardware up or down). */
-int mesh_mac_init(radio_handle_t *radio);
+int mesh_mac_start(radio_handle_t *radio, const akira_mesh_config_t *cfg);
 int mesh_mac_deinit(void);
 
 /* Enqueue for transmission. Non-blocking — copies into the priority lane's
  * queue and returns immediately; the dedicated MAC TX thread does the actual
  * (possibly slow, e.g. ~240ms over BLE) radio send. -EBUSY if that lane is
- * full, -ENODEV if mesh_mac_init hasn't been called. */
+ * full, -ENODEV if mesh_mac_start hasn't been called. */
 int mesh_mac_send(mesh_mac_prio_t prio, const uint8_t *buf, size_t len);
 
 /* Maps an AKIRA_MESH_MSG_* wire type to its TX lane — for relay/retransmit

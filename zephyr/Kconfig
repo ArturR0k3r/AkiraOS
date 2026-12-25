@@ -1490,6 +1490,18 @@ config AKIRA_MESH_MAC_POLL_MS
       elapsed). Bounds how long a higher-priority frame arriving mid-wait
       has to wait before the TX thread notices it.
 
+config AKIRA_MESH_MAC_CSMA
+    bool "CSMA/CA MAC"
+    default y
+    help
+      Listen before send with random backoff. The default MAC.
+
+config AKIRA_MESH_MAC_TDMA
+    bool "TDMA MAC"
+    default n
+    help
+      Time slots set up by a host node. Needs a radio that reports the RX time.
+
 config AKIRA_MESH_CCA_BUSY_RSSI_DBM
     int "CCA channel-busy RSSI threshold (dBm)"
     default -85
