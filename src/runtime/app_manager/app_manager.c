@@ -629,6 +629,32 @@ int app_manager_install(const char *name, const void *binary, size_t size,
     return install_admitted(name, binary, size, manifest, source, NULL);
 }
 
+int app_manager_read_binary(const char *name, void *buf, size_t buf_size)
+{
+    static const char *const exts[] = {".aot", ".wasm"};
+    int ret = -ENOENT;
+
+    if (!name || !buf) {
+        return -EINVAL;
+    }
+
+    k_mutex_lock(&g_registry_mutex, K_FOREVER);
+    app_entry_t *app = find_app_by_name(name);
+
+    for (size_t i = 0; app && i < ARRAY_SIZE(exts); i++) {
+        char path[APP_PATH_MAX_LEN];
+
+        snprintf(path, sizeof(path), "%s/%03d_%s%s", APPS_DIR, app->id, app->name, exts[i]);
+        if (fs_manager_exists(path)) {
+            ret = (app->size > buf_size) ? -EFBIG
+                                         : (int)fs_manager_read_file(path, buf, app->size);
+            break;
+        }
+    }
+    k_mutex_unlock(&g_registry_mutex);
+    return ret;
+}
+
 int app_manager_install_from_path(const char *path)
 {
     if (!path)
@@ -2487,7 +2513,8 @@ int app_manager_install_akpkg(char *name, size_t name_size,
 }
 /* ===== Public façade (include/akira_apps.h) ===== */
 
-BUILD_ASSERT((int)AKIRA_APP_SOURCE_FLEET == (int)APP_SOURCE_FLEET &&
+BUILD_ASSERT((int)AKIRA_APP_SOURCE_MESH == (int)APP_SOURCE_MESH &&
+             (int)AKIRA_APP_SOURCE_FLEET == (int)APP_SOURCE_FLEET &&
              (int)AKIRA_APP_SOURCE_FIRMWARE == (int)APP_SOURCE_FIRMWARE,
              "enum akira_app_source must match app_source_t");
 BUILD_ASSERT((int)AKIRA_APP_STATE_FAILED == (int)APP_STATE_FAILED,

@@ -95,6 +95,7 @@ extern "C"
         APP_SOURCE_SD,
         APP_SOURCE_FIRMWARE,
         APP_SOURCE_FLEET, /**< device-management client (akira_apps.h) */
+        APP_SOURCE_MESH,  /**< another node over AkiraMesh */
     } app_source_t;
 
     /**
@@ -248,6 +249,9 @@ extern "C"
      * @return App ID (>= 0) on success, negative on error
      */
     int app_manager_install_from_path(const char *path);
+
+    /** Copy installed app @p name into @p buf; returns its size or negative. */
+    int app_manager_read_binary(const char *name, void *buf, size_t buf_size);
 
 #if defined(CONFIG_AKIRA_SD_XIP)
     /**
