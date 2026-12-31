@@ -35,6 +35,9 @@ boards:
   esp32s3_super_mini/esp32s3/procpu:
     append:
       EXTRA_CONF_FILE: boards/esp32s3_super_mini_esp32s3_procpu.conf
+  m5stack_cores3/esp32s3/procpu/se:
+    append:
+      EXTRA_CONF_FILE: boards/m5stack_cores3_esp32s3_procpu_se.conf
   native_sim/native:
     append:
       EXTRA_CONF_FILE: boards/native_sim.conf

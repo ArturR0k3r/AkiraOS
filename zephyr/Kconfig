@@ -274,6 +274,10 @@ config AKIRA_SHARP_DISPLAY
     bool
     default y if LS0XX
 
+config AKIRA_DISPLAY_RGB565_SWAP
+    bool "Send RGB565 pixels most significant byte first"
+    depends on DISPLAY
+
 endmenu
 menu "PSRAM / External RAM options"
 
