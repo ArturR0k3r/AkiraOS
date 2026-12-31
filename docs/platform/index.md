@@ -13,7 +13,7 @@ AkiraOS supports multiple embedded platforms with varying feature sets.
 ## Supported Platforms
 
 `build.sh` discovers boards automatically from the metadata headers in `boards/*.conf`,
-so **`./build.sh -h` is the authoritative list**. There are currently **17 selectable
+so **`./build.sh -h` is the authoritative list**. There are currently **18 selectable
 boards**. Pass either the canonical name or an alias to `-b`.
 
 ### Boards with a written guide
@@ -38,6 +38,7 @@ build correctly but must be flashed with an external tool.
 | `akiraconsole_prod_esp32s3_procpu` | `akiraconsole_prod` | `akiraconsole_prod/esp32s3/procpu` | esp32s3 | yes | AkiraConsole Production (ESP32-S3-WROOM-1-N16R8) |
 | `esp32s3_devkitm_esp32s3_procpu` | — | `esp32s3_devkitm/esp32s3/procpu` | esp32s3 | yes | ESP32-S3 DevKitM |
 | `esp32s3_super_mini_esp32s3_procpu` | `esp32s3_super_mini` | `esp32s3_super_mini/esp32s3/procpu` | esp32s3 | yes | ESP32-S3 Super Mini (4 MB flash, 2 MB quad PSRAM) |
+| `m5stack_cores3_esp32s3_procpu_se` | `cores3se` | `m5stack_cores3/esp32s3/procpu/se` | esp32s3 | yes | M5Stack CoreS3 SE (16 MB flash, 8 MB quad PSRAM) |
 | `esp32_devkitc_procpu` | — | `esp32_devkitc/esp32/procpu` | esp32 | yes | ESP32 DevKitC |
 | `esp32c3_devkitm` | — | `esp32c3_devkitm` | esp32c3 | yes | ESP32-C3 DevKitM (RISC-V) |
 | `esp32c6_devkitc_esp32c6_hpcore` | — | `esp32c6_devkitc/esp32c6/hpcore` | esp32c6 | **no** | ESP32-C6 DevKitC (RISC-V HP core) |
@@ -50,6 +51,9 @@ build correctly but must be flashed with an external tool.
 | `nucleo_h743zi` | `h743`, `stm32h7` | `nucleo_h743zi` | stm32h743zi | **no** | ST Nucleo-H743ZI (Cortex-M7 @ 480 MHz) |
 | `rpi_pico` | `pico`, `rp2040` | `rpi_pico` | rp2040 | **no** | Raspberry Pi Pico (RP2040) |
 | `rpi_pico2_rp2350a_m33` | `pico2`, `rp2350` | `rpi_pico2/rp2350a/m33` | rp2350 | **no** | Raspberry Pi Pico 2 (RP2350, Cortex-M33) |
+
+**M5Stack CoreS3 SE limitations:** Bluetooth is off, the SD card slot is off because it
+shares GPIO35 with the display, and touch input is not passed to apps yet.
 
 `boards/template/` is a scaffold for new ports, not a selectable target — see the
 [Porting Guide](../hardware/porting-guide.md).

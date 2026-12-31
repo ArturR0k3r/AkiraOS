@@ -10,6 +10,8 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Added
+- `feat(boards)`: Added the M5Stack CoreS3 SE (`cores3se`), with its display, Wi-Fi and clock
+  chip. Bluetooth, the SD card and touch in apps do not work yet.
 - `docs(flash)`: Added a browser flasher at `docs.akiraos.dev/flash` (ESP Web Tools over
   Web Serial) with a board picker and Wi-Fi provisioning notes, plus per-board manifests.
 - `ci(release)`: For the ESP32-S3 boards, also build a merged full-flash image

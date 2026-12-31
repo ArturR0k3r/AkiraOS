@@ -30,6 +30,8 @@ LOG_MODULE_REGISTER(akira_rtc_api, CONFIG_AKIRA_LOG_LEVEL);
 
 #if defined(CONFIG_RTC) && defined(CONFIG_AKIRA_RTC_DEVICE)
 #include <zephyr/drivers/rtc.h>
+#include <zephyr/sys/timeutil.h>
+#include <time.h>
 static const struct device *g_rtc_dev;
 #endif
 
@@ -99,8 +101,9 @@ int akira_native_rtc_set_unix_time(wasm_exec_env_t exec_env, int32_t unix_time)
 
 #if defined(CONFIG_RTC) && defined(CONFIG_AKIRA_RTC_DEVICE)
     if (g_rtc_dev) {
-        struct tm *utc = gmtime((time_t *)&unix_time);
-        struct rtc_time rtm;
+        time_t t = unix_time;
+        struct tm *utc = gmtime(&t);
+        struct rtc_time rtm = {0};
         memcpy(&rtm, utc, sizeof(struct tm));
         int ret = rtc_set_time(g_rtc_dev, &rtm);
         if (ret < 0) {

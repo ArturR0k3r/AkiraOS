@@ -1,0 +1,107 @@
+/*
+ * M5Stack CoreS3 SE hardware for AkiraOS.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include <zephyr/dt-bindings/gpio/gpio.h>
+#include <zephyr/dt-bindings/display/ili9xxx.h>
+
+&psram0 {
+	size = <DT_SIZE_M(8)>;
+	status = "okay";
+};
+
+/* GPIO35 is both the display's D/C line and the card slot's MISO. AkiraOS uses
+ * the display, so the card slot is off and SPI2 leaves the pin alone. */
+&spim2_default {
+	group1 {
+		pinmux = <SPIM2_SCLK_GPIO36>;
+	};
+};
+
+&sd0 {
+	status = "disabled";
+
+	mmc {
+		status = "disabled";
+	};
+};
+
+/* Zephyr's ft5336 driver reports the panel's X as Y and its Y as X. */
+&ft6336_touch {
+	swapped-x-y;
+};
+
+/* Display backlight supply */
+&vcc_bl {
+	regulator-init-microvolt = <3300000>;
+	regulator-always-on;
+};
+
+/ {
+	aliases {
+		rtc0 = &bm8563_rtc;
+	};
+
+	chosen {
+		zephyr,display = &ili9342c;
+		zephyr,settings-partition = &akira_settings_nvs_partition;
+	};
+
+	mipi_dbi {
+		compatible = "zephyr,mipi-dbi-spi";
+		spi-dev = <&spi2>;
+		dc-gpios = <&gpio1 3 GPIO_ACTIVE_HIGH>;       /* GPIO35 */
+		reset-gpios = <&aw9523b_gpio 9 GPIO_ACTIVE_LOW>;
+		write-only;
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		ili9342c: ili9342c@0 {
+			compatible = "ilitek,ili9342c";
+			reg = <0>;
+			mipi-max-frequency = <40000000>;
+			pixel-format = <ILI9XXX_PIXEL_FORMAT_RGB565>;
+			display-inversion;
+			width = <320>;
+			height = <240>;
+			rotation = <0>;
+		};
+	};
+
+	fstab {
+		compatible = "zephyr,fstab";
+
+		lfs1: lfs1 {
+			compatible = "zephyr,fstab,littlefs";
+			read-size = <1>;
+			prog-size = <16>;
+			cache-size = <256>;
+			lookahead-size = <32>;
+			block-cycles = <512>;
+			partition = <&lfs1_partition>;
+			mount-point = "/lfs";
+		};
+	};
+};
+
+/* Zephyr's partition table for this board ends at 4 MB. */
+&flash0 {
+	partitions {
+		akira_settings_nvs_partition: partition@400000 {
+			label = "akira_settings_nvs";
+			reg = <0x00400000 DT_SIZE_K(32)>;
+		};
+
+		lfs1_partition: partition@408000 {
+			label = "lfs_storage";
+			reg = <0x00408000 DT_SIZE_K(1024)>;
+		};
+
+		hub_nvs_partition: partition@508000 {
+			label = "hub_nvs";
+			reg = <0x00508000 DT_SIZE_K(8)>;
+		};
+	};
+};

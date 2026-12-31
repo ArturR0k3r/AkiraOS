@@ -12,6 +12,7 @@
 #include <zephyr/drivers/display.h>
 #include <zephyr/drivers/pwm.h>
 #include <zephyr/logging/log.h>
+#include <zephyr/sys/byteorder.h>
 #include <string.h>
 #include "../platform_hal.h"
 #include "../lib/mem_helper.h"
@@ -25,6 +26,10 @@ LOG_MODULE_REGISTER(display_hal, LOG_LEVEL_INF);
 #if DT_NODE_EXISTS(DT_CHOSEN(zephyr_display))
 static void *conv_buf; /* NULL if no conversion needed */
 static size_t conv_buf_size;
+
+/* Apps, the shell and the auto-flush work item can all draw at once. Held from
+ * filling conv_buf until the panel has taken it. */
+static K_MUTEX_DEFINE(display_lock);
 #endif
 
 /* Display device handle */
@@ -40,6 +45,34 @@ static struct display_capabilities display_caps = {0};
 
 #if DT_NODE_EXISTS(BACKLIGHT_NODE)
 static const struct pwm_dt_spec bl_pwm = PWM_DT_SPEC_GET(BL_PWM_NODE);
+#endif
+
+#if DT_NODE_EXISTS(DT_CHOSEN(zephyr_display))
+/**
+ * @brief Return RGB565 pixels in the byte order the panel expects.
+ *
+ * With CONFIG_AKIRA_DISPLAY_RGB565_SWAP the pixels are byte-swapped into
+ * conv_buf; otherwise the caller's buffer is returned untouched.
+ */
+static const uint16_t *rgb565_for_panel(const uint16_t *src, size_t pixels)
+{
+#if defined(CONFIG_AKIRA_DISPLAY_RGB565_SWAP)
+    if (display_caps.current_pixel_format == PIXEL_FORMAT_RGB_565 &&
+        conv_buf != NULL && pixels * 2U <= conv_buf_size)
+    {
+        uint16_t *dst = conv_buf;
+
+        for (size_t i = 0; i < pixels; i++)
+        {
+            dst[i] = sys_cpu_to_be16(src[i]);
+        }
+        return dst;
+    }
+#else
+    ARG_UNUSED(pixels);
+#endif
+    return src;
+}
 #endif
 
 /* Display reset is handled by the ST7789V driver via device tree reset-gpios.
@@ -101,7 +134,19 @@ int akira_display_hal_init(void)
         memset(conv_buf, 0, conv_buf_size);
         LOG_INF("MONO conv buf: %zu B at %p", conv_buf_size, conv_buf);
     }
-    /* No conversion buffer needed for RGB565 — framebuffer is already RGB565 */
+#if defined(CONFIG_AKIRA_DISPLAY_RGB565_SWAP)
+    else if (display_caps.current_pixel_format == PIXEL_FORMAT_RGB_565)
+    {
+        conv_buf_size = (size_t)display_caps.x_resolution * display_caps.y_resolution * 2U;
+        conv_buf = akira_malloc_buffer(conv_buf_size);
+        if (conv_buf == NULL)
+        {
+            LOG_ERR("Failed to alloc %zu B RGB565 swap buf", conv_buf_size);
+            return -ENOMEM;
+        }
+    }
+#endif
+    /* Otherwise no conversion buffer is needed — framebuffer is already RGB565 */
 
     /* Pre-clear the display GRAM before turning the display on.
      * The framebuffer is zero-initialised (BSS / PSRAM ext_ram.bss), so this
@@ -187,6 +232,7 @@ void akira_display_hal_flush(void)
         uint16_t h = display_caps.y_resolution;
         uint16_t bytes_per_row = (w + 7U) / 8U;
 
+        k_mutex_lock(&display_lock, K_FOREVER);
         for (uint16_t y = 0; y < h; y++)
         {
             const uint16_t *row = &fb[y * w];
@@ -220,6 +266,7 @@ void akira_display_hal_flush(void)
         };
 
         int ret = display_write(display_dev, 0, 0, &desc, conv_buf);
+        k_mutex_unlock(&display_lock);
         if (ret < 0)
         {
             LOG_ERR("Display write failed: %d", ret);
@@ -235,7 +282,10 @@ void akira_display_hal_flush(void)
             .pitch = display_caps.x_resolution,
         };
 
-        int ret = display_write(display_dev, 0, 0, &desc, fb);
+        k_mutex_lock(&display_lock, K_FOREVER);
+        int ret = display_write(display_dev, 0, 0, &desc,
+                                rgb565_for_panel(fb, desc.buf_size / 2U));
+        k_mutex_unlock(&display_lock);
         if (ret < 0)
         {
             LOG_ERR("Display write failed: %d", ret);
@@ -409,8 +459,13 @@ int akira_display_hal_write_raw(int x, int y, int w, int h, const uint16_t *data
         .pitch = (uint16_t)w, /* packed — stride == width */
     };
 
-    return display_write(display_dev,
-                         (uint16_t)x, (uint16_t)y, &desc, data);
+    k_mutex_lock(&display_lock, K_FOREVER);
+    int ret = display_write(display_dev,
+                            (uint16_t)x, (uint16_t)y, &desc,
+                            rgb565_for_panel(data, (size_t)w * (size_t)h));
+    k_mutex_unlock(&display_lock);
+
+    return ret;
 #else
     return -ENOTSUP;
 #endif

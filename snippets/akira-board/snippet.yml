@@ -49,6 +49,10 @@ boards:
     append:
       EXTRA_CONF_FILE: boards/esp32s3_super_mini_esp32s3_procpu.conf
       EXTRA_DTC_OVERLAY_FILE: boards/esp32s3_super_mini_esp32s3_procpu.overlay
+  m5stack_cores3/esp32s3/procpu/se:
+    append:
+      EXTRA_CONF_FILE: boards/m5stack_cores3_esp32s3_procpu_se.conf
+      EXTRA_DTC_OVERLAY_FILE: boards/m5stack_cores3_esp32s3_procpu_se.overlay
   native_sim/native:
     append:
       EXTRA_CONF_FILE: boards/native_sim.conf
